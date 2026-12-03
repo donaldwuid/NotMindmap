@@ -394,6 +394,50 @@ class Document {
     this.rename(node, text.trimEnd() + "\n" + links.join("\n"));
   }
 
+  imageEmbeds(node) {
+    const pattern = /`+[^\n]*?`+|\\[^\n]|!\[\[([^\]\n]+)\]\]|!\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))+\)/g;
+    const lines = [node.line, ...node.detail.map((_, index) => node.detailRange[0] + index)];
+    return lines.flatMap(line => {
+      const start = line === node.line ? node.indent.length + node.marker.length + node.space.length : 0;
+      const text = line === node.line ? node.text : this.lines[line];
+      return [...text.matchAll(pattern)].filter(match => match[1] !== undefined || match[2] !== undefined)
+        .map(match => {
+          const label = match[1] ?? match[2];
+          const prefix = match[1] === undefined ? 2 : 3;
+          const offset = this.offsets[line] + start + match.index + prefix;
+          return { offset, label };
+        });
+    });
+  }
+
+  resizeImage(node, index, width) {
+    const embed = this.imageEmbeds(node)[index];
+    if (!embed) throw new Error("The image has changed. Try again.");
+    const label = embed.label.replace(/\|\d+(?:x\d+)?$/, "");
+    this.replace(embed.offset, embed.offset + embed.label.length, label + "|" + width);
+  }
+
+  headingEnd(node) {
+    return this.nodes.find(candidate => candidate.line > node.line && candidate.heading &&
+      candidate.level <= node.level)?.line ?? this.lines.length;
+  }
+
+  deleteBranch(node) {
+    const end = node.heading ? this.headingEnd(node) : this.listEnd(node);
+    const removed = new Set(this.nodes.filter(item => item.line >= node.line && item.line < end &&
+      item.id && !this.duplicates.has(item.id)).map(item => item.id));
+    const arrows = this.arrows.filter(({ source, target }) => !removed.has(source) && !removed.has(target));
+    const summaries = this.summaries.flatMap(entry => {
+      if (removed.has(entry.source) || removed.has(entry.target)) return [];
+      if (!entry.members) return [entry];
+      const members = entry.members.filter(id => !removed.has(id));
+      return members.length === entry.members.length ? [entry] : members.length >= 2 ? [{ ...entry, members }] : [];
+    });
+    if (arrows.length !== this.arrows.length) this.setRelations(ARROWS, arrows);
+    if (JSON.stringify(summaries) !== JSON.stringify(this.summaries)) this.setRelations(SUMMARIES, summaries);
+    this.replace(this.offsets[node.line], this.offsets[end], "");
+  }
+
   listEnd(node) {
     let end = node.line + 1;
     while (end < this.lines.length) {
@@ -417,8 +461,8 @@ class Document {
     }
     if (node.heading) {
       if (!target.heading) throw new Error("Move heading branches next to other headings.");
-      const endOf = item => this.nodes.find(candidate => candidate.line > item.line && candidate.heading &&
-        candidate.level <= item.level)?.line ?? (this.lines.at(-1) === "" ? this.lines.length - 1 : this.lines.length);
+      const endOf = item => Math.min(this.headingEnd(item),
+        this.lines.at(-1) === "" ? this.lines.length - 1 : this.lines.length);
       const end = endOf(node);
       const widthChange = target.level - node.level + (placement === "child" ? 1 : 0);
       const headings = new Map(this.nodes.filter(item => item.heading && item.line >= node.line && item.line < end)

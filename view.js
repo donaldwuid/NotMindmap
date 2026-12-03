@@ -140,13 +140,15 @@ class MindMapView extends FileView {
     const origin = { x: event.clientX, y: event.clientY, left: this.pan.x, top: this.pan.y };
     if (pan) this.panDragged = false;
     const rect = pan ? null : this.surface.createDiv("pmm-marquee");
+    let dragged = false;
     if (!pan && !(event.shiftKey || event.ctrlKey || event.metaKey)) this.selected.clear();
     const move = next => {
       if (next.pointerId !== event.pointerId) return;
+      if (Math.hypot(next.clientX - origin.x, next.clientY - origin.y) > 3) dragged = true;
       if (pan) {
         const dx = next.clientX - origin.x;
         const dy = next.clientY - origin.y;
-        if (Math.hypot(dx, dy) > 3) this.panDragged = true;
+        this.panDragged = dragged;
         this.pan = { x: origin.left + dx, y: origin.top + dy };
         this.applyCamera();
         return;
@@ -180,6 +182,10 @@ class MindMapView extends FileView {
       if (next.pointerId !== event.pointerId) return;
       move(next);
       cancel();
+      const editor = canvas.ownerDocument.activeElement;
+      if (!pan && !dragged && editor?.matches(".pmm-inline-edit") && canvas.contains(editor)) {
+        editor.blur();
+      }
     };
     event.preventDefault();
     canvas.setPointerCapture(event.pointerId);
@@ -446,7 +452,13 @@ class MindMapView extends FileView {
     });
     const rendered = title.createDiv("pmm-node-text");
     const formatted = [node.text, ...node.detail].join("  \n");
-    this.renderMarkdown(formatted || "Empty node", rendered);
+    const embeds = doc.imageEmbeds(node);
+    void this.renderMarkdown(formatted || "Empty node", rendered).then(() => {
+      if (this.doc !== doc || !rendered.isConnected || !embeds.length) return;
+      const images = [...rendered.querySelectorAll("img")];
+      if (images.length !== embeds.length) return;
+      images.forEach((img, index) => this.addImageResizeHandle(img, index, doc, node));
+    });
     const edit = () => this.editNode(title, node);
     title.addEventListener("pointerdown", event => {
       if (this.arrowOrigin === node && event.button === 0 && !event.target.closest("input, textarea, a")) {
@@ -465,7 +477,7 @@ class MindMapView extends FileView {
       }
     });
     title.addEventListener("dblclick", event => {
-      if (!event.target.closest("a")) edit();
+      if (!event.target.closest("a, .pmm-image-handle")) edit();
     });
     card.addEventListener("click", event => {
       if (event.target.closest("table, button, input, textarea, a, .pmm-table-wrap")) return;
@@ -475,7 +487,10 @@ class MindMapView extends FileView {
         if (origin !== node) this.saveArrow(doc, origin, node);
         return;
       }
-      if (summary) return;
+      if (summary) {
+        this.focusNode(node);
+        return;
+      }
       if (event.shiftKey || event.ctrlKey || event.metaKey) {
         if (this.selected.has(node)) this.selected.delete(node);
         else this.selected.add(node);
@@ -510,7 +525,7 @@ class MindMapView extends FileView {
 
   renderMarkdown(text, parent) {
     const renderer = this.renderers;
-    void MarkdownRenderer.render(this.app, text, parent, this.file.path, renderer).catch(error => {
+    const done = MarkdownRenderer.render(this.app, text, parent, this.file.path, renderer).catch(error => {
       if (renderer !== this.renderers || !parent.isConnected || error?.name === "AbortError") return;
       parent.setText(text);
       console.error("PureMarkMap Markdown: " + (error?.stack || error?.message || String(error)));
@@ -521,6 +536,60 @@ class MindMapView extends FileView {
         event.preventDefault();
         void this.app.workspace.openLinkText(link.dataset.href || link.getAttribute("href"), this.file.path, true);
       }
+    });
+    return done;
+  }
+
+  addImageResizeHandle(image, index, doc, node) {
+    const frame = image.ownerDocument.createElement("span");
+    frame.className = "pmm-image-frame";
+    image.before(frame);
+    frame.append(image);
+    const handle = frame.createEl("button", { cls: "pmm-image-handle", attr: {
+      type: "button", title: "Drag to resize image", "aria-label": "Drag to resize image", tabindex: "-1",
+    } });
+    handle.addEventListener("dragstart", event => event.preventDefault());
+    handle.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || this.arrowOrigin) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const original = image.getBoundingClientRect().width / this.zoom;
+      if (!original) return;
+      const initialStyle = image.getAttribute("style");
+      const zoom = this.zoom;
+      const cardStyle = getComputedStyle(image.closest(".pmm-card"));
+      const limit = parseFloat(cardStyle.maxWidth) -
+        (cardStyle.boxSizing === "border-box" ? parseFloat(cardStyle.paddingLeft) +
+          parseFloat(cardStyle.paddingRight) + parseFloat(cardStyle.borderLeftWidth) +
+          parseFloat(cardStyle.borderRightWidth) : 0);
+      let width = Math.round(original);
+      let moved = false;
+      handle.setPointerCapture(event.pointerId);
+      const move = next => {
+        if (next.pointerId !== event.pointerId) return;
+        const delta = (next.clientX - event.clientX) / zoom;
+        if (!moved && Math.abs(delta) < 2) return;
+        moved = true;
+        width = Math.round(Math.min(limit, Math.max(32, original + delta)));
+        image.style.width = width + "px";
+        image.style.height = "auto";
+        this.requestDraw();
+      };
+      const finish = next => {
+        if (next.pointerId !== event.pointerId) return;
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", finish);
+        handle.removeEventListener("lostpointercapture", finish);
+        if (initialStyle === null) image.removeAttribute("style");
+        else image.setAttribute("style", initialStyle);
+        this.requestDraw();
+        if (next.type === "pointerup" && moved && width !== Math.round(original)) {
+          void this.mutate(updated => updated.resizeImage(this.nodeIn(updated, doc, node), index, width));
+        }
+      };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", finish);
+      handle.addEventListener("lostpointercapture", finish);
     });
   }
 
@@ -601,12 +670,24 @@ class MindMapView extends FileView {
 
   handleNodeKey(event, title, node) {
     if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
-    if (event.key !== "Enter" && event.key !== "F2" && (event.key !== "Tab" || event.shiftKey)) return;
+    if (event.key !== "Delete" && event.key !== "Enter" && event.key !== "F2" &&
+        (event.key !== "Tab" || event.shiftKey)) return;
     event.stopImmediatePropagation();
     event.preventDefault();
-    if (event.key === "F2") this.editNode(title, node);
+    if (event.key === "Delete") {
+      if (!event.repeat) void this.deleteNode(this.doc, node);
+    } else if (event.key === "F2") this.editNode(title, node);
     else if (event.key === "Tab") void this.createChildNode(node);
     else void this.addSibling(node, event.shiftKey);
+  }
+
+  deleteNode(doc, node) {
+    return this.mutate(updated => {
+      const current = this.nodeIn(updated, doc, node);
+      updated.deleteBranch(current);
+      const draft = new Document(updated.result(), parseYaml);
+      return draft.nodes.findLast(item => item.line < current.line)?.line ?? draft.nodes[0]?.line;
+    });
   }
 
   editNode(title, node) {
@@ -883,6 +964,9 @@ class MindMapView extends FileView {
       menu.addItem(item => item.setTitle("Remove arrow · " + source + " → " + target)
         .onClick(() => this.removeArrow(relation)));
     }
+    menu.addSeparator();
+    menu.addItem(item => item.setTitle(node.children.length ? "Delete node and descendants" : "Delete node")
+      .onClick(() => this.deleteNode(doc, node)));
     if (event) menu.showAtMouseEvent(event);
     else {
       const rect = card.getBoundingClientRect();

@@ -74,6 +74,30 @@
 .pmm-title { flex: 1; color: var(--text-normal); cursor: text; min-width: 0; overflow-wrap: anywhere; padding: 4px 0; }
 .pmm-title[draggable=true] { cursor: grab; }
 .pmm-node-text img { max-width: 100%; max-height: 360px; object-fit: contain; }
+.pmm-image-frame {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.pmm-image-frame img { display: block; }
+.pmm-image-frame .pmm-image-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--background-primary);
+  border-radius: 3px;
+  background: var(--interactive-accent);
+  cursor: ew-resize;
+  touch-action: none;
+  opacity: 0;
+}
+.pmm-image-frame:hover .pmm-image-handle,
+.pmm-title:focus .pmm-image-handle,
+.pmm-image-frame .pmm-image-handle:active { opacity: 1; }
 .pmm-title .pmm-inline-edit {
   display: block;
   width: 100%;
