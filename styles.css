@@ -1,0 +1,149 @@
+.pmm {
+  --pmm-line: var(--interactive-accent);
+  --pmm-arrow-highlight: color-mix(in srgb, var(--pmm-line) 72%, var(--text-normal));
+  --pmm-summary: var(--color-orange);
+  --pmm-font: "Inter", var(--font-interface);
+  display: flex;
+  flex-direction: column;
+  padding: 0 !important;
+  font-family: var(--pmm-font);
+}
+.pmm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+}
+.pmm-tool-group { display: flex; align-items: center; gap: 6px; }
+.pmm-zoom-tools { margin-inline-start: auto; }
+.pmm-toolbar button { min-width: 30px; }
+.pmm-status { color: var(--text-muted); font-size: var(--font-ui-small); margin-inline-start: 8px; }
+.pmm-canvas {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--background-secondary);
+  background-image: radial-gradient(var(--background-modifier-border) 1px, transparent 1px);
+  background-size: 18px 18px;
+  overflow-anchor: none;
+  cursor: default;
+  touch-action: none;
+}
+.pmm-canvas.pmm-panning { cursor: grabbing; user-select: none; }
+.pmm-canvas.pmm-selecting, .pmm-canvas.pmm-connecting { cursor: crosshair; user-select: none; }
+.pmm-marquee {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  border: 1px solid var(--pmm-line);
+  background: color-mix(in srgb, var(--pmm-line) 15%, transparent);
+}
+.pmm-surface { position: relative; width: 100%; height: 100%; }
+.pmm-stage { position: absolute; width: max-content; transform-origin: top left; }
+.pmm-tree { display: grid; gap: 16px; padding: 36px 65px 36px 36px; width: max-content; pointer-events: none; }
+.pmm-branch { display: flex; align-items: center; column-gap: 44px; width: max-content; }
+.pmm-children, .pmm-summary-detail, .pmm-summary-list { display: grid; gap: 12px; }
+.pmm-card {
+  pointer-events: auto;
+  cursor: default;
+  background: var(--background-primary);
+  position: relative;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  min-width: 136px;
+  max-width: 550px;
+  padding: 6px 8px 6px 12px;
+  box-shadow: 0 2px 7px rgb(0 0 0 / 7%);
+  z-index: 1;
+}
+.pmm-card:focus-within, .pmm-card:hover { border-color: var(--background-modifier-border-hover); }
+.pmm-card.pmm-target, .pmm-card.pmm-selected { border-color: var(--pmm-line); outline: 2px solid var(--pmm-line); }
+.pmm-card.pmm-root {
+  padding: 12px 16px;
+  border-color: var(--pmm-line);
+  border-inline-start-width: 4px;
+  background: color-mix(in srgb, var(--pmm-line) 12%, var(--background-primary));
+}
+.pmm-root > .pmm-node-row .pmm-title { font-size: 1.18em; font-weight: 700; }
+.pmm-connecting .pmm-card .pmm-title { cursor: crosshair; }
+.pmm-summary { border-color: var(--pmm-summary); }
+.pmm-node-row { display: flex; align-items: center; gap: 7px; }
+.pmm-title { flex: 1; color: var(--text-normal); cursor: text; min-width: 0; overflow-wrap: anywhere; padding: 4px 0; }
+.pmm-title[draggable=true] { cursor: grab; }
+.pmm-node-text img { max-width: 100%; max-height: 360px; object-fit: contain; }
+.pmm-title .pmm-inline-edit {
+  display: block;
+  width: 100%;
+  min-height: 1lh;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  resize: none;
+  overflow: hidden;
+}
+.pmm-title .pmm-inline-edit:focus { outline: none; box-shadow: none; }
+.pmm-card:has(.pmm-inline-edit) { border-color: var(--pmm-line); }
+.pmm-node-text p, .pmm-cell p { margin: 0; }
+.pmm-node-text > :first-child, .pmm-cell > :first-child { margin-block-start: 0; }
+.pmm-node-text > :last-child, .pmm-cell > :last-child { margin-block-end: 0; }
+.pmm-fold-slot { display: grid; place-items: center; position: relative; z-index: 1; min-height: 26px; }
+.pmm-fold-slot .pmm-fold {
+  pointer-events: auto;
+  border-radius: 999px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 8px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.pmm-lines { position: absolute; width: 100%; height: 100%; inset: 0; overflow: visible; pointer-events: none; }
+.pmm-lines path { fill: none; }
+.pmm-lines .pmm-tip { fill: var(--pmm-line); }
+.pmm-branch-edge { stroke: var(--background-modifier-border-hover); stroke-width: 1.8; }
+.pmm-arrow, .pmm-drag {
+  stroke: var(--pmm-line);
+  stroke-width: 1.6;
+  stroke-dasharray: 5 4;
+  stroke-linecap: round;
+}
+.pmm-drop-guide { stroke: var(--pmm-line); stroke-width: 2.5; stroke-dasharray: 5 3; }
+.pmm-bracket { stroke: var(--pmm-summary); stroke-width: 2; }
+.pmm-summary-member { stroke: var(--pmm-summary); stroke-width: 1.25; stroke-dasharray: 3 3; opacity: .65; }
+.pmm-arrow-hit { pointer-events: stroke; cursor: pointer; stroke: transparent; stroke-width: 12; outline: none; }
+.pmm-arrow.pmm-arrow-active { stroke: var(--pmm-arrow-highlight); stroke-width: 2.4; }
+.pmm-lines .pmm-tip-active { fill: var(--pmm-arrow-highlight); }
+.pmm-arrow-source { box-shadow: 0 0 0 1px var(--pmm-line); }
+.pmm-arrow-target { box-shadow: 0 0 0 2px var(--pmm-arrow-highlight); }
+.pmm-table-wrap { margin: 5px 0; max-width: 100%; overflow: auto; }
+.pmm-table { width: 100%; border-collapse: collapse; color: var(--text-normal); }
+.pmm-table :is(th, td) { border: 1px solid var(--background-modifier-border); padding: 0; min-width: 46px; }
+.pmm-table th { text-align: left; background: var(--background-secondary); }
+.pmm-table th { position: relative; }
+.pmm-table th .pmm-cell { padding-inline-end: 30px; cursor: pointer; }
+.pmm-table .pmm-sort {
+  position: absolute;
+  inset-inline-end: 3px;
+  top: 3px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 3px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-muted);
+}
+.pmm-table th[aria-sort]:not([aria-sort="none"]) .pmm-sort { color: var(--pmm-line); }
+.pmm-cell { min-height: 28px; padding: 4px 8px; cursor: cell; }
+.pmm-cell:focus { outline: 1px solid var(--pmm-line); outline-offset: -1px; }
+.pmm-table input { width: 100%; min-width: 60px; }
+.pmm-table-tools { display: flex; gap: 4px; padding: 5px 0 0; }
+.pmm-table-tools button { min-height: 24px; height: auto; font-size: var(--font-ui-smaller); }
+.pmm-empty { color: var(--text-muted); }

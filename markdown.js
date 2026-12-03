@@ -1,0 +1,496 @@
+"use strict";
+
+const ID = /^[a-zA-Z0-9-]+$/;
+const ARROWS = "mindmap-arrows";
+const SUMMARIES = "mindmap-summaries";
+
+function cells(line) {
+  const parts = [];
+  let part = "";
+  let slashes = 0;
+  for (const char of line.trim()) {
+    if (char === "|" && slashes % 2 === 0) {
+      parts.push(part.trim());
+      part = "";
+    } else {
+      part += char;
+    }
+    slashes = char === "\\" ? slashes + 1 : 0;
+  }
+  parts.push(part.trim());
+  if (parts[0] === "") parts.shift();
+  if (parts.at(-1) === "") parts.pop();
+  return parts;
+}
+
+function tableAt(lines, index, indent) {
+  if (index + 1 >= lines.length || !lines[index].includes("|")) return;
+  const header = cells(lines[index]);
+  const rules = cells(lines[index + 1]);
+  if (header.length === 0 || header.length !== rules.length ||
+      !rules.every(rule => /^:?-+:?$/.test(rule))) return;
+  const rows = [header];
+  let end = index + 2;
+  while (end < lines.length && lines[end].startsWith(indent) &&
+      lines[end].trim().includes("|") && !/^ {0,3}(?:#{1,6}\s|[-+*]\s|\d+[.)]\s|>|~~~|`{3,}|<!--|%%)/.test(lines[end].slice(indent.length))) {
+    const row = cells(lines[end]);
+    // Keep extra source cells so editing a neighbor cannot discard them.
+    while (row.length < header.length) row.push("");
+    rows.push(row);
+    end++;
+  }
+  return { start: index, end, indent, rows, rules };
+}
+
+function readRelations(value, key) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new Error(key + " must be a list property.");
+  return value.map(item => {
+    const match = typeof item === "string" && /^([a-zA-Z0-9-]+(?:,\s*[a-zA-Z0-9-]+)*)\s*->\s*([a-zA-Z0-9-]+)$/.exec(item);
+    if (!match) throw new Error(key + " contains an invalid relation. Use source -> target.");
+    const ids = match[1].split(/,\s*/);
+    if (ids.length > 1) {
+      if (key !== SUMMARIES) throw new Error(key + " accepts only one source per arrow.");
+      return { members: ids, target: match[2] };
+    }
+    return { source: match[1], target: match[2] };
+  });
+}
+
+class Document {
+  constructor(source, parseYaml) {
+    this.source = source;
+    this.parseYaml = parseYaml;
+    // Preserve the ending of every original line, including mixed CRLF/LF.
+    this.segments = source.split(/(\r\n|\n|\r)/);
+    this.lines = this.segments.filter((_, index) => index % 2 === 0);
+    this.eol = this.segments[1] || "\n";
+    this.offsets = [0];
+    for (let i = 0; i < this.lines.length; i++) {
+      this.offsets.push(this.offsets[i] + this.lines[i].length + (this.segments[i * 2 + 1]?.length || 0));
+    }
+    this.edits = [];
+    this.nodes = [];
+    this.roots = [];
+    this.byId = new Map();
+    this.duplicates = new Set();
+    this.reservedIds = new Set(Array.from(source.matchAll(/(?:^|\s)\^([a-zA-Z0-9-]+)(?=\s|$)/g), match => match[1]));
+    this.close = /^\uFEFF?---\s*$/.test(this.lines[0])
+      ? this.lines.findIndex((line, index) => index > 0 && /^(?:---|\.\.\.)\s*$/.test(line))
+      : -1;
+    this.frontmatterError = null;
+    this.metadata = {};
+    try {
+      if (/^\uFEFF?---\s*$/.test(this.lines[0]) && this.close < 0) {
+        throw new Error("The note is missing its closing frontmatter delimiter.");
+      }
+      if (this.close > 0) {
+        this.metadata = parseYaml(this.lines.slice(1, this.close).join("\n")) || {};
+        if (typeof this.metadata !== "object" || Array.isArray(this.metadata)) throw new Error("Frontmatter must be a YAML mapping.");
+      }
+      this.arrows = readRelations(this.metadata[ARROWS], ARROWS);
+      this.summaries = readRelations(this.metadata[SUMMARIES], SUMMARIES);
+    } catch (error) {
+      this.frontmatterError = error;
+      this.arrows = [];
+      this.summaries = [];
+    }
+    this.parse();
+  }
+
+  parse() {
+    const headings = [];
+    const items = [];
+    let fence;
+    let comment = "";
+    for (let index = this.close + 1; index < this.lines.length; index++) {
+      const line = this.lines[index];
+      const list = /^([ \t]*)([-+*]|\d+[.)])([ \t]+)(.*)$/.exec(line);
+      const heading = /^([ ]{0,3})(#{1,6})([ \t]+)(.*)$/.exec(line);
+      const fenceMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(list ? list[4] : line);
+      if (fence) {
+        if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length &&
+            !fenceMatch[2].trim()) fence = undefined;
+        continue;
+      }
+      if (comment) {
+        if (line.includes(comment)) comment = "";
+        continue;
+      }
+      const trimmed = line.trimStart();
+      if (trimmed.startsWith("<!--") || trimmed.startsWith("%%")) {
+        const stop = trimmed.startsWith("<!--") ? "-->" : "%%";
+        if (!trimmed.slice(trimmed.startsWith("<!--") ? 4 : 2).includes(stop)) comment = stop;
+        continue;
+      }
+      if (fenceMatch && !list) {
+        fence = fenceMatch[1];
+        continue;
+      }
+      if (heading && !(items.length && width(heading[1]) >= items.at(-1).contentIndent)) {
+        items.length = 0;
+        while (headings.length && headings.at(-1).level >= heading[2].length) headings.pop();
+        const node = this.addNode(index, heading, headings.at(-1), true);
+        headings.push(node);
+        // An immediately following Markdown paragraph is the heading's detail.
+        if (!this.lines[index + 1]?.trim() && index + 2 < this.lines.length) {
+          index = this.readDetail(node, index + 2) - 1;
+        }
+        continue;
+      }
+      if (list) {
+        const indent = width(list[1]);
+        while (items.length && indent < items.at(-1).contentIndent) items.pop();
+        if (!items.length && indent >= 4) continue;
+        const node = this.addNode(index, list, items.at(-1) || headings.at(-1), false);
+        items.push(node);
+        if (fenceMatch) fence = fenceMatch[1];
+        else index = this.readDetail(node, index + 1) - 1;
+        continue;
+      }
+      if (!trimmed) continue;
+      const indent = line.slice(0, line.length - trimmed.length);
+      while (items.length && width(indent) < items.at(-1).contentIndent) items.pop();
+      const table = tableAt(this.lines, index, indent);
+      if (table) {
+        const owner = items.at(-1) || headings.at(-1);
+        if (owner) owner.tables.push(table);
+        index = table.end - 1;
+      }
+    }
+  }
+
+  addNode(line, match, parent, heading) {
+    const [, indent, marker, space, raw] = match;
+    const id = /(?:^|\s)\^([a-zA-Z0-9-]+)\s*$/.exec(raw);
+    const end = id ? id.index : raw.length;
+    const title = raw.slice(0, end);
+    const closing = heading ? /[ \t]+#+[ \t]*$/.exec(title)?.[0] || "" : "";
+    const node = {
+      line, parent, children: [], tables: [], indent, marker, space,
+      heading, level: heading ? marker.length : 0,
+      contentIndent: width(indent + marker + space),
+      id: id?.[1], raw, text: title.slice(0, title.length - closing.length), closing, detail: [],
+    };
+    (parent ? parent.children : this.roots).push(node);
+    this.nodes.push(node);
+    if (node.id) {
+      if (this.byId.has(node.id)) this.duplicates.add(node.id);
+      else this.byId.set(node.id, node);
+    }
+    return node;
+  }
+
+  readDetail(node, start) {
+    let end = start;
+    const minimum = node.heading ? 0 : node.contentIndent;
+    while (end < this.lines.length) {
+      const line = this.lines[end];
+      const trimmed = line.trimStart();
+      const indent = line.slice(0, line.length - trimmed.length);
+      if (!trimmed || width(indent) < minimum ||
+          /^(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,}|<!--|%%|\^|(?:\*\s*){3,}$|(?:[-_]\s*){3,}$)/.test(trimmed) ||
+          tableAt(this.lines, end, indent) ||
+          /^ {0,3}(?:=+|-+)\s*$/.test(this.lines[end + 1] || "")) break;
+      node.detail.push(trimmed);
+      end++;
+    }
+    if (end > start) node.detailRange = [start, end];
+    return end === start ? node.line + 1 : end;
+  }
+
+  editorText(node) {
+    return [node.text, ...node.detail].join("\n");
+  }
+
+  resolve(id) {
+    return this.duplicates.has(id) ? undefined : this.byId.get(id);
+  }
+
+  replace(start, end, text) {
+    this.edits.push({ start, end, text });
+  }
+
+  replaceWith(text) {
+    this.edits = [{ start: 0, end: this.source.length, text }];
+  }
+
+  rename(node, text) {
+    const [first, ...detail] = text.replace(/\r\n?/g, "\n").trimEnd().split("\n");
+    if (!first.trim() || /(?:^|\s)\^[a-zA-Z0-9-]+\s*$/.test(first)) {
+      throw new Error("Enter a title on the first line. Block IDs are managed separately.");
+    }
+    const start = this.offsets[node.line] + node.indent.length + node.marker.length + node.space.length;
+    if (first !== node.text) this.replace(start, start + node.text.length, first);
+    if (JSON.stringify(detail) === JSON.stringify(node.detail)) return;
+    if (detail.some(line => !line.trim() || /^\s*(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,}|<!--|%%|\^|(?:\*\s*){3,}$|(?:[-_]\s*){3,}$)/.test(line))) {
+      throw new Error("Continuation lines support inline Markdown. Use Markdown view for paragraphs, lists, and code blocks.");
+    }
+    const indent = node.heading ? "" : " ".repeat(node.contentIndent);
+    const body = detail.map(line => indent + line.trimStart());
+    if (node.detailRange) {
+      const [from, to] = node.detailRange;
+      const suffix = this.offsets[to] < this.source.length || this.offsets[to] > this.offsets[to - 1] + this.lines[to - 1].length ? this.eol : "";
+      this.replace(this.offsets[from], this.offsets[to], body.length ? body.join(this.eol) + suffix : "");
+    } else if (body.length) {
+      const blank = node.heading && this.lines[node.line + 1]?.trim() === "" &&
+        node.line + 2 < this.lines.length;
+      const prefix = node.heading && !blank ? this.eol : "";
+      const position = node.line + (blank ? 2 : 1);
+      const after = node.heading && this.lines[position]?.trim() ? this.eol : "";
+      const offset = this.offsets[position] ?? this.source.length;
+      const boundary = offset && !/[\r\n]$/.test(this.source.slice(0, offset)) ? this.eol : "";
+      this.replace(offset, offset, boundary + prefix + body.join(this.eol) + after + (offset < this.source.length ? this.eol : ""));
+    }
+  }
+
+  newId() {
+    let id;
+    do {
+      id = "pmm-" + Math.random().toString(36).slice(2, 10);
+    } while (this.reservedIds.has(id));
+    this.reservedIds.add(id);
+    return id;
+  }
+
+  ensureId(node) {
+    if (node.id) {
+      if (this.duplicates.has(node.id)) throw new Error("Duplicate block ID: " + node.id);
+      return node.id;
+    }
+    node.id = this.newId();
+    const index = this.offsets[node.line] + this.lines[node.line].trimEnd().length;
+    if (node.closing) throw new Error("Remove the closing heading markers in Markdown first.");
+    this.replace(index, index, " ^" + node.id);
+    return node.id;
+  }
+
+  setRelations(key, entries) {
+    if (this.frontmatterError) throw this.frontmatterError;
+    const lines = entries.length ? [key + ":", ...entries.map(({ source, members, target }) => {
+      const ids = members || [source];
+      if (!ids.length || !ids.every(id => typeof id === "string" && ID.test(id)) || !ID.test(target)) throw new Error("Invalid block ID.");
+      return '  - "' + ids.join(", ") + " -> " + target + '"';
+    })] : [];
+    const body = lines.length ? lines.join(this.eol) + this.eol : "";
+    if (this.close < 0) {
+      if (body) {
+        const start = this.source.startsWith("\uFEFF") ? 1 : 0;
+        this.replace(start, start, "---" + this.eol + body + "---" + this.eol);
+      }
+      return;
+    }
+    const positions = [];
+    for (let i = 1; i < this.close; i++) {
+      if (new RegExp("^" + key + "[ \\t]*:").test(this.lines[i])) positions.push(i);
+    }
+    if (positions.length > 1 || (!positions.length && Object.hasOwn(this.metadata, key))) {
+      throw new Error("Convert " + key + " to a plain list property in Markdown.");
+    }
+    if (!positions.length) {
+      if (body) this.replace(this.offsets[this.close], this.offsets[this.close], body);
+      return;
+    }
+    const first = positions[0];
+    let last = first + 1;
+    while (last < this.close && /^[ \t]*-[ \t]+\S/.test(this.lines[last])) last++;
+    const existing = this.parseYaml(this.lines.slice(first, last).join("\n"));
+    if (JSON.stringify(existing?.[key]) !== JSON.stringify(this.metadata[key])) {
+      throw new Error("Convert " + key + " to a plain list property in Markdown.");
+    }
+    this.replace(this.offsets[first], this.offsets[last], body);
+  }
+
+  insertAt(line, text) {
+    const offset = this.offsets[line];
+    const prefix = offset > 0 && !/[\r\n]$/.test(this.source.slice(0, offset)) ? this.eol : "";
+    const suffix = offset < this.source.length ? this.eol : "";
+    this.replace(offset, offset, prefix + text + suffix);
+    return Math.min(line, this.lines.length - 1) + (prefix ? 1 : 0);
+  }
+
+  childLine(node) {
+    const child = node.children[0];
+    if (child) return child.line;
+    if (node.heading) {
+      return this.nodes.find(item => item.line > node.line)?.line ??
+        (this.lines.at(-1) === "" ? this.lines.length - 1 : this.lines.length);
+    }
+    return this.listEnd(node);
+  }
+
+  addChild(node, text, id) {
+    const line = this.childLine(node);
+    const indent = node.heading ? "" : " ".repeat(node.contentIndent);
+    const separate = node.heading && this.lines[line - 1]?.trim();
+    return this.insertAt(line, (separate ? this.eol : "") +
+      indent + "- " + text + (id ? " ^" + id : "")) + (separate ? 1 : 0);
+  }
+
+  addSibling(node, before, text) {
+    if (node.heading) {
+      const next = this.nodes.find(item => item.line > node.line && item.heading && item.level <= node.level);
+      const line = before ? node.line : next?.line ??
+        (this.lines.at(-1) === "" ? this.lines.length - 1 : this.lines.length);
+      const prefix = line > this.close + 1 && this.lines[line - 1]?.trim() ? this.eol : "";
+      const suffix = this.lines[line]?.trim() ? this.eol : "";
+      return this.insertAt(line, prefix + node.marker + " " + text + suffix) + (prefix ? 1 : 0);
+    } else {
+      const line = before ? node.line : this.listEnd(node);
+      const marker = /^\d/.test(node.marker) ? "1" + node.marker.at(-1) : node.marker;
+      return this.insertAt(line, node.indent + marker + " " + text);
+    }
+  }
+
+  addSummary(node, text) {
+    const source = this.ensureId(node);
+    if (this.summaries.some(entry => entry.source === source)) throw new Error("This branch already has a summary.");
+    // Keep the summary readable as an ordinary first child in Markdown.
+    const target = this.newId();
+    this.addChild(node, text, target);
+    this.setRelations(SUMMARIES, [...this.summaries, { source, target }]);
+    return target;
+  }
+
+  addSelectionSummary(nodes, text) {
+    const ordered = [...new Set(nodes)].sort((a, b) => a.line - b.line);
+    if (!ordered.length) throw new Error("Select nodes first.");
+    if (ordered.length === 1) return this.addSummary(ordered[0], text);
+    const members = ordered.map(node => this.ensureId(node));
+    if (this.summaries.some(entry => JSON.stringify(entry.members) === JSON.stringify(members))) {
+      throw new Error("These nodes already have a summary.");
+    }
+    const target = this.newId();
+    this.addChild(commonAncestor(ordered) || ordered[0], text, target);
+    this.setRelations(SUMMARIES, [...this.summaries, { members, target }]);
+    return target;
+  }
+
+  writeTable(table, rows, rules) {
+    const line = row => table.indent + "| " + row.join(" | ") + " |";
+    const content = [line(rows[0]), line(rules), ...rows.slice(1).map(line)].join(this.eol);
+    this.replace(this.offsets[table.start], this.offsets[table.end - 1] + this.lines[table.end - 1].length, content);
+  }
+
+  reorderTableRows(table, order) {
+    const start = table.start + 2;
+    for (const [index, row] of order.entries()) {
+      const line = start + index;
+      const value = this.lines[start + row - 1];
+      if (value !== this.lines[line]) this.replace(this.offsets[line], this.offsets[line] + this.lines[line].length, value);
+    }
+  }
+
+  addTable(node) {
+    const indent = node.heading ? "" : " ".repeat(node.contentIndent);
+    const line = Math.max(node.detailRange?.[1] ?? node.line + 1, ...node.tables.map(table => table.end));
+    const rows = ["| Column 1 | Column 2 |", "| --- | --- |", "|  |  |"];
+    const before = this.lines[line - 1]?.trim() ? this.eol : "";
+    const after = this.lines[line]?.trim() ? this.eol : "";
+    this.insertAt(line, before + rows.map(row => indent + row).join(this.eol) + after);
+  }
+
+  addEmbeds(node, links, text = this.editorText(node)) {
+    this.rename(node, text.trimEnd() + "\n" + links.join("\n"));
+  }
+
+  listEnd(node) {
+    let end = node.line + 1;
+    while (end < this.lines.length) {
+      if (!this.lines[end].trim()) {
+        let next = end + 1;
+        while (next < this.lines.length && !this.lines[next].trim()) next++;
+        if (next === this.lines.length || width(/^[ \t]*/.exec(this.lines[next])[0]) < node.contentIndent) break;
+      } else if (width(/^[ \t]*/.exec(this.lines[end])[0]) < node.contentIndent) {
+        if (!/^\s*(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,})/.test(this.lines[end]) &&
+            this.lines[end - 1].trim()) throw new Error("Indent the continuation lines in Markdown before moving this list item.");
+        break;
+      }
+      end++;
+    }
+    return end;
+  }
+
+  move(node, target, placement = "child") {
+    for (let parent = target; parent; parent = parent.parent) {
+      if (parent === node) throw new Error("A node cannot be moved into its own branch.");
+    }
+    if (node.heading) {
+      if (!target.heading) throw new Error("Move heading branches next to other headings.");
+      const endOf = item => this.nodes.find(candidate => candidate.line > item.line && candidate.heading &&
+        candidate.level <= item.level)?.line ?? (this.lines.at(-1) === "" ? this.lines.length - 1 : this.lines.length);
+      const end = endOf(node);
+      const widthChange = target.level - node.level + (placement === "child" ? 1 : 0);
+      const headings = new Map(this.nodes.filter(item => item.heading && item.line >= node.line && item.line < end)
+        .map(item => [item.line, item]));
+      if ([...headings.values()].some(item => item.level + widthChange > 6)) throw new Error("This move would exceed six heading levels.");
+      const destination = placement === "before" ? target.line :
+        placement === "after" ? endOf(target) : this.childLine(target);
+      const rows = this.lines.slice(node.line, end).map((text, index) => {
+        const heading = headings.get(node.line + index);
+        return heading ? heading.indent + "#".repeat(heading.level + widthChange) +
+          text.slice(heading.indent.length + heading.level) : text;
+      });
+      this.relocate(node.line, end, destination, rows, true);
+      return;
+    }
+    if (placement !== "child" && target.heading) throw new Error("A list item cannot be a sibling of a heading.");
+    const start = node.line;
+    const end = this.listEnd(node);
+    const line = placement === "child" ? this.childLine(target) : placement === "before" ? target.line : this.listEnd(target);
+    const base = width(node.indent);
+    const dest = placement === "child" ? (target.heading ? 0 : target.contentIndent) : width(target.indent);
+    const moved = this.lines.slice(start, end).map(text => {
+      if (!text.trim()) return text;
+      const indent = /^[ \t]*/.exec(text)[0];
+      return " ".repeat(dest + width(indent) - base) + text.slice(indent.length);
+    });
+    this.relocate(start, end, line, moved, target.heading);
+  }
+
+  relocate(start, end, line, rows, separate) {
+    if (line > start && line < end) throw new Error("The destination overlaps the original branch.");
+    if (line === start || line === end) {
+      const hasEnding = this.offsets[end] > this.offsets[end - 1] + this.lines[end - 1].length;
+      this.replace(this.offsets[start], this.offsets[end], rows.join(this.eol) + (hasEnding ? this.eol : ""));
+    } else {
+      this.replace(this.offsets[start], this.offsets[end], "");
+      this.insertAt(line, (separate && this.lines[line - 1]?.trim() ? this.eol : "") + rows.join(this.eol));
+    }
+  }
+
+  result() {
+    let text = this.source;
+    const edits = this.edits.slice().sort((a, b) => b.start - a.start || b.end - a.end);
+    for (const edit of edits) text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
+    return text;
+  }
+}
+
+function width(indent) {
+  let column = 0;
+  for (const char of indent) column += char === "\t" ? 4 - column % 4 : 1;
+  return column;
+}
+
+function cellText(value) {
+  return value.replace(/[\r\n]+/g, " ").replace(/(\\*)\|/g, (_, slashes) =>
+    slashes + (slashes.length % 2 === 0 ? "\\|" : "|")).trim();
+}
+
+function commonAncestor(nodes) {
+  const ancestors = node => {
+    const chain = [];
+    for (let current = node; current; current = current.parent) chain.unshift(current);
+    return chain;
+  };
+  const chains = nodes.map(ancestors);
+  let common;
+  for (const [index, node] of chains[0].entries()) {
+    if (!chains.every(chain => chain[index] === node)) break;
+    common = node;
+  }
+  return common;
+}
+
+module.exports = { Document, ARROWS, SUMMARIES, cellText, commonAncestor };

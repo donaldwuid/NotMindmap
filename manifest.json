@@ -1,0 +1,10 @@
+{
+  "id": "pure-mark-map",
+  "name": "PureMarkMap",
+  "version": "0.1.0",
+  "minAppVersion": "1.15.1",
+  "description": "Edit a Markdown note as a mind map, with arrows, summaries, and tables.",
+  "author": "donaldwu",
+  "isDesktopOnly": true,
+  "authorUrl": "https://github.com/donaldwuid"
+}
