@@ -4,6 +4,8 @@
 
 Edit the same Obsidian note as Markdown or as a mind map on desktop and mobile. Every edit is saved in the original Markdown file.
 
+![The same Obsidian note shown side by side as Markdown and as a NotMindmap mind map](assets/demo.png)
+
 ## Features
 
 - Build, rearrange, and fold branches. Undo and redo edits as you organize the map.
