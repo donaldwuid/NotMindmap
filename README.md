@@ -12,7 +12,13 @@ Edit the same Obsidian note as Markdown or as a mind map. Every edit is saved in
 - Edit and sort tables directly in the map. Save the sorted order to Markdown whenever you want.
 - Use Markdown formatting and LaTeX in nodes. Paste and resize images in the map.
 
-Open [the demo note](Demo.md) with **Open as mind map** to try it in Obsidian desktop.
+## Installation
+
+In Obsidian Desktop, go to **Settings → Community plugins → Browse**, search for **PureMarkMap**, then select **Install** and **Enable**.
+
+## Usage
+
+Open a Markdown note (or copy [the demo note](Demo.md) into your vault), then run **PureMarkMap: Open as mind map** from the command palette. Select **Markdown** in the toolbar to switch back.
 
 See [development and testing](tests/README.md) to build PureMarkMap from a checkout and run its regression tests.
 
