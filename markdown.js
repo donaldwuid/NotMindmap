@@ -301,7 +301,7 @@ class Document {
   newId() {
     let id;
     do {
-      id = "pmm-" + Math.random().toString(36).slice(2, 10);
+      id = "nmm-" + Math.random().toString(36).slice(2, 10);
     } while (this.reservedIds.has(id));
     this.reservedIds.add(id);
     return id;

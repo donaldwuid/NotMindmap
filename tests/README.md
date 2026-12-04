@@ -1,4 +1,4 @@
-# PureMarkMap development and testing
+# NotMindmap development and testing
 
 ## Build from a checkout
 
@@ -7,8 +7,8 @@ Run `node test.cjs` from the repository root with Node.js 24. No package install
 ## Set up a test vault
 
 1. Create or open a test vault in Obsidian Desktop. Use the default `.obsidian` configuration folder.
-2. Create `.obsidian/plugins/pure-mark-map/` in that vault and copy `main.js`, `manifest.json`, and `styles.css` from the repository into it.
-3. In Obsidian, enable **PureMarkMap** under **Settings → Community plugins**. Reopen Obsidian if it has not picked up the new plugin files. For a manual check, copy the repository's `Demo.md` into the vault and run **PureMarkMap: Open as mind map** from the command palette.
+2. Create `.obsidian/plugins/notmindmap/` in that vault and copy `main.js`, `manifest.json`, and `styles.css` from the repository into it.
+3. In Obsidian, enable **NotMindmap** under **Settings → Community plugins**. Reopen Obsidian if it has not picked up the new plugin files. For a manual check, copy the repository's `Demo.md` into the vault and run **NotMindmap: Open as mind map** from the command palette.
 4. Enable and register the Obsidian CLI in **Settings → General**. Verify that `obsidian help` works in your terminal.
 
 ## Run the full regression suite

@@ -32,8 +32,8 @@ if (values.vault || values["vault-path"] || values.install) {
   const vaultArg = `vault=${values.vault}`;
   if (values.install) {
     const expected = Buffer.from(path.resolve(values["vault-path"]), "utf8").toString("base64");
-    const probe = `require('path').resolve(app.vault.adapter.getBasePath())===require('path').resolve(Buffer.from('${expected}','base64').toString('utf8'))?'PMM_VAULT_MATCH':'PMM_VAULT_MISMATCH'`;
-    assert.match(run("obsidian", [vaultArg, "eval", `code=${probe}`]), /PMM_VAULT_MATCH\b/,
+    const probe = `require('path').resolve(app.vault.adapter.getBasePath())===require('path').resolve(Buffer.from('${expected}','base64').toString('utf8'))?'NMM_VAULT_MATCH':'NMM_VAULT_MISMATCH'`;
+    assert.match(run("obsidian", [vaultArg, "eval", `code=${probe}`]), /NMM_VAULT_MATCH\b/,
       "The open Obsidian vault does not match --vault-path.");
     assert.equal(JSON.parse(readFileSync(path.join(installed, "manifest.json"), "utf8")).id, id);
   }
@@ -47,6 +47,6 @@ if (values.vault || values["vault-path"] || values.install) {
   const script = `eval(require('fs').readFileSync(Buffer.from('${scriptPath}','base64').toString('utf8'),'utf8'))`;
   const output = run("obsidian", [vaultArg, "eval", `code=${script}`]);
   process.stdout.write(output);
-  assert.match(output, /PUREMARKMAP_UI_PASS/, "Obsidian UI suite failed or did not complete.");
+  assert.match(output, /NOTMINDMAP_UI_PASS/, "Obsidian UI suite failed or did not complete.");
   testTouchInput((...args) => run("obsidian", [vaultArg, ...args]));
 }

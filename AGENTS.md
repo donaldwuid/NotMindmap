@@ -1,4 +1,4 @@
-# PureMarkMap development
+# NotMindmap development
 
 ## Regression tests
 

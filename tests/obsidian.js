@@ -1,12 +1,12 @@
 /* global app */
 (async () => {
   const { vault, workspace } = app;
-  const plugin = app.plugins.plugins["pure-mark-map"];
+  const plugin = app.plugins.plugins["notmindmap"];
   const previous = workspace.getMostRecentLeaf();
-  const existingReference = workspace.getLeavesOfType("pure-mark-map-reference")[0];
+  const existingReference = workspace.getLeavesOfType("notmindmap-reference")[0];
   if (existingReference) throw new Error("Close the mind map reference pane before running UI tests.");
   const tab = workspace.getLeaf("tab");
-  const prefix = "PureMarkMap test " + Date.now() + " ";
+  const prefix = "NotMindmap test " + Date.now() + " ";
   const fixtures = [];
   let modal;
   const check = (condition, message) => {
@@ -28,12 +28,12 @@
   };
   const open = async (name, source) => {
     const file = await create(name, source);
-    await tab.setViewState({ type: "pure-mark-map", state: { file: file.path }, active: true });
+    await tab.setViewState({ type: "notmindmap", state: { file: file.path }, active: true });
     await workspace.revealLeaf(tab);
     return { file, view: tab.view, read: () => vault.read(file) };
   };
   const card = (view, id) => view.cards.get(view.doc.resolve(id));
-  const title = (view, id) => card(view, id).querySelector(".pmm-title");
+  const title = (view, id) => card(view, id).querySelector(".nmm-title");
   const key = (el, value, options = {}) => el.dispatchEvent(
     new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ...options }));
   const clickContext = (el, x, y) => el.dispatchEvent(
@@ -64,7 +64,7 @@
     }));
     send(handle, "dragstart");
     send(cell, "dragover");
-    check(cell.classList.contains("pmm-table-drop-" + axis + "-" + edge), "Missing table insertion guide");
+    check(cell.classList.contains("nmm-table-drop-" + axis + "-" + edge), "Missing table insertion guide");
     send(cell, "drop");
     send(handle, "dragend");
     return view.pending;
@@ -115,7 +115,7 @@
       const [x, y] = center(card(view, "end"));
       touch(view.canvas, "pointerdown", x - 45, y);
       touch(view.canvas, "pointermove", x, y);
-      check(view.dropPreview?.placement === "child" && view.svg.querySelector(".pmm-drop-child"), "No touch drop guide");
+      check(view.dropPreview?.placement === "child" && view.svg.querySelector(".nmm-drop-child"), "No touch drop guide");
       touch(view.canvas, "pointerup", x, y);
       await view.pending;
       check((await read()).includes("- End ^end\n  - Move ^move") && view.touchCancel.hidden, "Touch drop did not save the branch");
@@ -184,7 +184,7 @@
       const source = "# Root\n\n- Branch ^branch\n  - Child ^child\n    - Grandchild\n- Other ^other\n";
       const { view, read } = await open("node actions", source);
       const branch = () => card(view, "branch");
-      const button = label => branch().querySelector('.pmm-node-actions button[aria-label="' + label + '"]');
+      const button = label => branch().querySelector('.nmm-node-actions button[aria-label="' + label + '"]');
       check(button("Add child").hidden && button("Collapse branch").hidden, "Unselected node showed mouse actions");
       branch().dispatchEvent(new PointerEvent("pointerenter"));
       check(button("Add child").hidden && !button("Collapse branch").hidden, "Hover did not reveal only the fold control");
@@ -207,7 +207,7 @@
       title(view, "branch").click();
       button("Add child").click();
       await view.pending;
-      await until(() => document.activeElement?.matches(".pmm-inline-edit"), "The new child did not receive focus");
+      await until(() => document.activeElement?.matches(".nmm-inline-edit"), "The new child did not receive focus");
       check((await read()).includes("- Branch ^branch\n  - New node\n  - Child"), "The plus button did not add a child");
       key(document.activeElement, "Escape");
     },
@@ -220,9 +220,9 @@
       ].join("\n");
       const { view, read } = await open("bulk delete", source);
       title(view, "summary").click();
-      check(card(view, "summary").classList.contains("pmm-selected"), "The clicked summary was not highlighted");
+      check(card(view, "summary").classList.contains("nmm-selected"), "The clicked summary was not highlighted");
       view.toggleFold(view.doc.resolve("branch"));
-      check(card(view, "summary").classList.contains("pmm-selected"), "The summary lost selection on rerender");
+      check(card(view, "summary").classList.contains("nmm-selected"), "The summary lost selection on rerender");
       const marquee = (...ids) => {
         const bounds = ids.map(id => card(view, id).getBoundingClientRect());
         const left = Math.min(...bounds.map(box => box.left));
@@ -315,7 +315,7 @@
       view.recenter();
       const camera = JSON.stringify([view.pan, view.zoom]);
       const switchToMarkdown = async line => {
-        view.toolbar.querySelector(".pmm-markdown-button").click();
+        view.toolbar.querySelector(".nmm-markdown-button").click();
         return await until(() => tab.view.editor?.getCursor().line === line && tab.view.editor,
           "Markdown did not open at line " + line);
       };
@@ -371,7 +371,7 @@
         send(grip, "dragstart");
         send(view.canvas, "dragover");
         check(view.dropPreview?.node.id === "target" && view.dropPreview.placement === placement &&
-          view.svg.querySelector(child ? ".pmm-drop-child" : ".pmm-drop-sibling"), "Unexpected drop preview for " + placement);
+          view.svg.querySelector(child ? ".nmm-drop-child" : ".nmm-drop-sibling"), "Unexpected drop preview for " + placement);
         send(view.canvas, "drop");
         await view.pending;
         const moved = view.doc.resolve("move");
@@ -403,7 +403,7 @@
         send(grip, "dragstart");
         send(view.canvas, "dragover");
         check(view.dropPreview?.node.id === targetId && view.dropPreview.placement === placement &&
-          view.svg.querySelector(".pmm-drop-sibling"), "Missing sibling guide for " + placement);
+          view.svg.querySelector(".nmm-drop-sibling"), "Missing sibling guide for " + placement);
         send(view.canvas, "drop");
         await view.pending;
         const moved = view.doc.resolve("move");
@@ -432,7 +432,7 @@
       send(grip, "dragstart");
       send(view.canvas, "dragover");
       check(view.dropPreview?.node.id === "third" && view.dropPreview.placement === "before" &&
-        view.svg.querySelector(".pmm-drop-sibling"), "Missing paragraph sibling insertion guide");
+        view.svg.querySelector(".nmm-drop-sibling"), "Missing paragraph sibling insertion guide");
       send(view.canvas, "drop");
       await view.pending;
       const moved = source.replace("Middle **text**. ^body\n\n", "")
@@ -460,7 +460,7 @@
         "The card moved or resized in width while editing");
       key(input, "Tab");
       await view.pending;
-      await until(() => document.activeElement?.matches(".pmm-inline-edit") &&
+      await until(() => document.activeElement?.matches(".nmm-inline-edit") &&
         document.activeElement.value === "New node", "A new child did not receive edit focus");
       check((await read()).includes("- Short title ^work\n  - New node"), "Tab lost the edit or inserted the child in the wrong place");
       key(document.activeElement, "Escape");
@@ -536,25 +536,25 @@
       const source = "# Root\n\n- Data\n\n  | Name | Score | Note |\n  | :--- | ---: | :---: |\n" +
         "  | C | 30 | x\\|y |\n  | A | 10 | red |\n  | B | 20 | blue |\n\n- Neighbor\n\n  | Other |\n  | --- |\n  | keep |\n";
       const { view, read } = await open("table", source);
-      const grid = () => view.canvas.querySelector(".pmm-table");
+      const grid = () => view.canvas.querySelector(".nmm-table");
       const names = () => [...grid().tBodies[0].rows].map(row => row.cells[0].textContent.trim()).join(",");
-      const firstGrip = grid().querySelector(".pmm-table-grip-row");
+      const firstGrip = grid().querySelector(".nmm-table-grip-row");
       const bounds = firstGrip.getBoundingClientRect();
       check(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2) === firstGrip,
         "Row grip is covered or outside the canvas");
-      grid().tHead.rows[0].cells[1].querySelector(".pmm-sort").click();
+      grid().tHead.rows[0].cells[1].querySelector(".nmm-sort").click();
       check(names() === "A,B,C" && await read() === source, "View sort changed Markdown or failed to reorder DOM");
       const rows = grid().tBodies[0].rows;
-      await drag(rows[0].querySelector(".pmm-table-grip-row"), rows[2].cells[0], "row", "after", view);
+      await drag(rows[0].querySelector(".nmm-table-grip-row"), rows[2].cells[0], "row", "after", view);
       const afterRow = source.replace("  | C | 30 | x\\|y |\n  | A | 10 | red |\n  | B | 20 | blue |",
         "  | B | 20 | blue |\n  | C | 30 | x\\|y |\n  | A | 10 | red |");
       check(names() === "B,C,A" && await read() === afterRow, "Row drop did not save displayed order");
       const header = grid().tHead.rows[0];
-      await drag(header.cells[2].querySelector(".pmm-table-grip-column"), header.cells[0], "column", "before", view);
+      await drag(header.cells[2].querySelector(".nmm-table-grip-column"), header.cells[0], "column", "before", view);
       const afterColumn = afterRow.replace("| Name | Score | Note |\n  | :--- | ---: | :---: |\n" +
         "  | B | 20 | blue |\n  | C | 30 | x\\|y |\n  | A | 10 | red |",
         "| Note | Name | Score |\n  | :---: | :--- | ---: |\n  | blue | B | 20 |\n  | x\\|y | C | 30 |\n  | red | A | 10 |");
-      check([...grid().tHead.rows[0].cells].map(cell => cell.querySelector(".pmm-cell").textContent.trim()).join(",") === "Note,Name,Score",
+      check([...grid().tHead.rows[0].cells].map(cell => cell.querySelector(".nmm-cell").textContent.trim()).join(",") === "Note,Name,Score",
         "Column drop did not reorder headers in the DOM");
       check(await read() === afterColumn, "Column drop changed alignment, cell content, or neighboring table");
       view.undoButton.click();
@@ -570,7 +570,7 @@
       await until(() => app.metadataCache.getFileCache(reference)?.blocks?.proof, "Evidence was not indexed");
       const { view, read } = await open("reference", "# Root\n\n- Claim ^claim\n");
       title(view, "claim").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-      const editor = view.canvas.querySelector(".pmm-inline-edit");
+      const editor = view.canvas.querySelector(".nmm-inline-edit");
       check(editor, "Double-click did not open the node editor");
       editor.value = "Claim draft";
       editor.setSelectionRange(editor.value.length, editor.value.length);
@@ -600,7 +600,7 @@
         }));
       } finally { canvas.setPointerCapture = capture; }
       await view.pending;
-      await until(() => !canvas.querySelector(".pmm-inline-edit"), "Canvas click did not end editing");
+      await until(() => !canvas.querySelector(".nmm-inline-edit"), "Canvas click did not end editing");
       const saved = await read();
       check(saved.includes("Claim draft") && saved.includes("Target") && saved.includes("proof"), "Draft or reference missing in Markdown");
       const links = await until(() => {
@@ -609,8 +609,8 @@
       }, "Saved links did not render");
       const camera = { ...view.pan, zoom: view.zoom };
       links[0].click();
-      const pane = await until(() => workspace.getLeavesOfType("pure-mark-map-reference")[0], "Reference pane did not open");
-      const content = () => pane.view.contentEl.querySelector(".pmm-reference-body");
+      const pane = await until(() => workspace.getLeavesOfType("notmindmap-reference")[0], "Reference pane did not open");
+      const content = () => pane.view.contentEl.querySelector(".nmm-reference-body");
       await until(() => content()?.querySelector("h2")?.textContent === "Target section", "Sidebar did not render the target heading");
       check(!content().textContent.includes("Unrelated text.") && tab.view === view, "Sidebar showed unrelated text or replaced the map");
       check(view.zoom === camera.zoom && Math.abs(view.pan.x - camera.x) < 1 &&
@@ -628,8 +628,8 @@
         "- Branch ^branch", "  - Nested", "    - Leaf ^leaf", "- Summary ^summary", "  - Detail ^detail", "",
       ].join("\n");
       const { view, read } = await open("fold all", source);
-      const visible = text => [...view.canvas.querySelectorAll(".pmm-title")].some(el => el.textContent === text);
-      const fold = id => card(view, id)?.querySelector(".pmm-fold");
+      const visible = text => [...view.canvas.querySelectorAll(".nmm-title")].some(el => el.textContent === text);
+      const fold = id => card(view, id)?.querySelector(".nmm-fold");
       const choose = async label => {
         const rect = view.canvas.getBoundingClientRect();
         clickContext(view.canvas, rect.x + 10, rect.y + 10);
@@ -637,9 +637,9 @@
       };
 
       await choose("Collapse all");
-      check(fold("root")?.textContent === "3" && !visible("Branch") && !view.svg.querySelector(".pmm-arrow-hit"),
+      check(fold("root")?.textContent === "3" && !visible("Branch") && !view.svg.querySelector(".nmm-arrow-hit"),
         "Collapsing all did not hide the root's ordinary descendants and weak arrow");
-      check(visible("Summary") && view.svg.querySelector(".pmm-bracket") && fold("summary") && !visible("Detail"),
+      check(visible("Summary") && view.svg.querySelector(".nmm-bracket") && fold("summary") && !visible("Detail"),
         "Collapsing all lost the summary or left its details open");
       fold("root").click();
       check(fold("branch")?.textContent === "2" && !visible("Nested"), "The child branch was not folded");
@@ -648,8 +648,8 @@
         "The nested node without a block ID was not folded");
 
       (await hold(view.canvas, "Expand all")).click();
-      check(visible("Leaf") && visible("Detail") && !view.canvas.querySelector(".pmm-fold") &&
-        view.svg.querySelector(".pmm-arrow-hit"), "Expanding all did not restore all branches and the weak arrow");
+      check(visible("Leaf") && visible("Detail") && !view.canvas.querySelector(".nmm-fold") &&
+        view.svg.querySelector(".nmm-arrow-hit"), "Expanding all did not restore all branches and the weak arrow");
       check(await read() === source, "Bulk folding changed Markdown");
     },
 
@@ -660,8 +660,8 @@
         "- Start ^start", "- Branch ^branch", "  - Leaf ^leaf", "  - Summary ^summary", "",
       ].join("\n");
       const { view, read } = await open("arrow layering", source);
-      const label = () => view.canvas.querySelector(".pmm-arrow-label");
-      const hits = () => view.canvas.querySelectorAll(".pmm-arrow-hit").length;
+      const label = () => view.canvas.querySelector(".nmm-arrow-label");
+      const hits = () => view.canvas.querySelectorAll(".nmm-arrow-hit").length;
       const labeled = () => view.arrowPaths.get("branch leaf");
       const point = (element, type, relatedTarget = null) =>
         element.dispatchEvent(new PointerEvent(type, { relatedTarget }));
@@ -670,8 +670,8 @@
         clickContext(title(view, "branch"), rect.x, rect.y);
         (await menuItem("Collapse branch")).click();
         check(!card(view, "leaf") && hits() === 0 && !label(), "Folded endpoint still has an arrow");
-        check(view.svg.querySelector(".pmm-bracket") && view.canvas.querySelector(".pmm-fold"), "Fold lost branch summary or count");
-        view.canvas.querySelector(".pmm-fold").click();
+        check(view.svg.querySelector(".nmm-bracket") && view.canvas.querySelector(".nmm-fold"), "Fold lost branch summary or count");
+        view.canvas.querySelector(".nmm-fold").click();
         check(card(view, "leaf") && hits() === 2, "Expanding did not restore arrows");
       };
       check(hits() === 2 && getComputedStyle(label()).display === "none", "Unexpected default Arrow mode");
@@ -703,18 +703,18 @@
   };
 
   try {
-    check(plugin, "PureMarkMap must be enabled in the test vault.");
+    check(plugin, "NotMindmap must be enabled in the test vault.");
     for (const [name, run] of Object.entries(cases)) {
       const start = performance.now();
       await run();
       results.push("PASS " + name + " (" + Math.round(performance.now() - start) + " ms)");
     }
-    return results.join("\n") + "\nPUREMARKMAP_UI_PASS";
+    return results.join("\n") + "\nNOTMINDMAP_UI_PASS";
   } catch (error) {
     return [...results, "FAIL " + (error.stack || error.message)].join("\n");
   } finally {
     if (modal?.isConnected) key(modal, "Escape");
-    workspace.getLeavesOfType("pure-mark-map-reference")[0]?.detach();
+    workspace.getLeavesOfType("notmindmap-reference")[0]?.detach();
     tab.detach();
     if (previous?.parent) workspace.setActiveLeaf(previous, { focus: true });
     for (const file of fixtures) if (vault.getFileByPath(file.path) === file) await vault.trash(file, true);

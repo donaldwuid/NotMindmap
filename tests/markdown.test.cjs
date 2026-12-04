@@ -5,6 +5,16 @@ const test = require("node:test");
 const { Document } = require("../markdown");
 const plain = source => new Document(source, JSON.parse);
 
+test("preserve existing block IDs and use nmm for new references", () => {
+  const doc = plain("# Root\n\n- Existing ^custom-block\n- New\n");
+  assert.equal(doc.ensureId(doc.resolve("custom-block")), "custom-block");
+  const newId = doc.ensureId(doc.roots[0].children[1]);
+  assert.match(newId, /^nmm-[a-z0-9]+$/);
+  const saved = plain(doc.result());
+  assert.equal(saved.resolve("custom-block").text, "Existing");
+  assert.equal(saved.resolve(newId).text, "New");
+});
+
 test("show ordinary paragraphs in source order and move them between list items", () => {
   const source = "# Root\r\n\r\nIntro.\r\n\r\n- One\r\n\r\nFirst line.\r\nSecond line. ^body\r\n\r\n- Two\r\n- Three\r\n";
   const doc = plain(source);

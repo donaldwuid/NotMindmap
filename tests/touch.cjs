@@ -27,70 +27,70 @@ function testTouchInput(obsidian) {
     send("touchEnd");
   };
   const menu = text => point(`[...document.querySelectorAll('.menu-item')].find(el => el.textContent.trim() === ${JSON.stringify(text)})`);
-  const card = id => point(`pmmTouchTest.view.cards.get(pmmTouchTest.view.doc.resolve('${id}')).querySelector('.pmm-title')`);
+  const card = id => point(`nmmTouchTest.view.cards.get(nmmTouchTest.view.doc.resolve('${id}')).querySelector('.nmm-title')`);
 
   try {
     cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
     cdp("Emulation.setDeviceMetricsOverride", { width: 430, height: 760, deviceScaleFactor: 1, mobile: false });
     assert.equal(evaluate(`(async () => {
       const previous = app.workspace.getMostRecentLeaf();
-      const file = await app.vault.create('PureMarkMap touch test ' + Date.now() + '.md', '# Root ^root\\n\\n- Start ^start\\n- End ^end\\n');
+      const file = await app.vault.create('NotMindmap touch test ' + Date.now() + '.md', '# Root ^root\\n\\n- Start ^start\\n- End ^end\\n');
       const tab = app.workspace.getLeaf('tab');
-      window.pmmTouchTest = { previous, file, tab };
-      await tab.setViewState({ type: 'pure-mark-map', state: { file: file.path }, active: true });
+      window.nmmTouchTest = { previous, file, tab };
+      await tab.setViewState({ type: 'notmindmap', state: { file: file.path }, active: true });
       await app.workspace.revealLeaf(tab);
-      const view = pmmTouchTest.view = tab.view;
+      const view = nmmTouchTest.view = tab.view;
       const content = view.contentEl;
-      pmmTouchTest.parent = content.parentNode;
-      pmmTouchTest.next = content.nextSibling;
+      nmmTouchTest.parent = content.parentNode;
+      nmmTouchTest.next = content.nextSibling;
       document.body.append(content);
       Object.assign(content.style, { position: 'fixed', inset: '0', zIndex: '1' });
       view.setZoom(.8);
       view.recenter();
-      return view.touchUI && view.contentEl.classList.contains('pmm-touch') && innerWidth === 430;
+      return view.touchUI && view.contentEl.classList.contains('nmm-touch') && innerWidth === 430;
     })()`), true, "The touch UI did not open at phone width");
     const start = card("start");
-    const hit = evaluate(`({text: document.elementFromPoint(${start.x}, ${start.y})?.closest('.pmm-title')?.textContent ?? null,
+    const hit = evaluate(`({text: document.elementFromPoint(${start.x}, ${start.y})?.closest('.nmm-title')?.textContent ?? null,
       element: String(document.elementFromPoint(${start.x}, ${start.y})?.className)})`);
     assert.equal(hit.text, "Start", `The start node is covered at ${JSON.stringify(start)} by ${hit.element}`);
     tap(start);
-    assert.equal(evaluate("pmmTouchTest.view.selected.has(pmmTouchTest.view.doc.resolve('start'))"), true, "The first touch did not select its node");
+    assert.equal(evaluate("nmmTouchTest.view.selected.has(nmmTouchTest.view.doc.resolve('start'))"), true, "The first touch did not select its node");
     hold(start);
-    assert.ok(evaluate(`({items:[...document.querySelectorAll('.menu-item')].map(el=>el.textContent.trim()), gesture:pmmTouchTest.view.touchGesture?.held ?? null})`).items.length,
+    assert.ok(evaluate(`({items:[...document.querySelectorAll('.menu-item')].map(el=>el.textContent.trim()), gesture:nmmTouchTest.view.touchGesture?.held ?? null})`).items.length,
       "No menu after the browser long press");
     tap(menu("Add arrow to another node"));
-    assert.equal(evaluate("pmmTouchTest.view.arrowOrigin?.id === 'start'"), true, "Menu tap did not start the arrow");
+    assert.equal(evaluate("nmmTouchTest.view.arrowOrigin?.id === 'start'"), true, "Menu tap did not start the arrow");
     tap(card("end"));
     assert.equal(evaluate(`(async () => {
-      await pmmTouchTest.view.pending;
-      return (await app.vault.read(pmmTouchTest.file)).includes('start -> end');
+      await nmmTouchTest.view.pending;
+      return (await app.vault.read(nmmTouchTest.file)).includes('start -> end');
     })()`), true, "A touch tap failed to complete the arrow");
     hold(card("start"));
     tap(menu("Edit node"));
     assert.equal(evaluate(`(() => {
       const input = document.activeElement;
-      if (!input?.matches('.pmm-inline-edit')) return false;
+      if (!input?.matches('.nmm-inline-edit')) return false;
       input.value = 'Touch edit\\nSecond line';
       input.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     })()`), true, "The touch edit action did not focus the editor");
-    tap(point("pmmTouchTest.view.canvas.querySelector('.pmm-touch-edit button:last-child')"));
+    tap(point("nmmTouchTest.view.canvas.querySelector('.nmm-touch-edit button:last-child')"));
     assert.equal(evaluate(`(async () => {
-      await pmmTouchTest.view.pending;
-      return (await app.vault.read(pmmTouchTest.file)).includes('- Touch edit ^start\\n  Second line');
+      await nmmTouchTest.view.pending;
+      return (await app.vault.read(nmmTouchTest.file)).includes('- Touch edit ^start\\n  Second line');
     })()`), true, "The mobile Done action did not save the node");
 
     console.log("PASS Browser touch input at phone width opens menus, saves an arrow, and edits Markdown");
   } finally {
     try {
       evaluate(`(async () => {
-        if (!window.pmmTouchTest) return true;
-        const { previous, file, tab, view, parent, next } = pmmTouchTest;
+        if (!window.nmmTouchTest) return true;
+        const { previous, file, tab, view, parent, next } = nmmTouchTest;
         if (parent) parent.insertBefore(view.contentEl, next);
         tab.detach();
         if (previous?.parent) app.workspace.setActiveLeaf(previous, { focus: true });
         await app.vault.trash(file, true);
-        delete window.pmmTouchTest;
+        delete window.nmmTouchTest;
         return true;
       })()`);
     } finally {

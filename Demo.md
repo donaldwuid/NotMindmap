@@ -1,16 +1,16 @@
 ---
-tags: [pure-mark-map]
+tags: [notmindmap]
 mindmap-arrows:
-  - "pmm-markdown -> pmm-mind-map"
+  - "nmm-markdown -> nmm-mind-map"
 mindmap-summaries:
-  - "pmm-mind-map -> pmm-view-summary"
+  - "nmm-mind-map -> nmm-view-summary"
 ---
 
-# PureMarkMap
+# NotMindmap
 
 ## Purpose
 
-PureMarkMap lets you edit the same note as Markdown or as a mind map. Markdown is the source of truth.
+NotMindmap lets you edit the same note as Markdown or as a mind map. Markdown is the source of truth.
 
 | Question | Answer |
 | --- | --- |
@@ -22,11 +22,11 @@ PureMarkMap lets you edit the same note as Markdown or as a mind map. Markdown i
 - I prefer to edit the map myself. Grouping, moving, and summarizing ideas helps me understand them and remember how I got there.
 - When AI rewrites the whole structure at once, I can lose the landmarks I used to make sense of it. Editing the map by hand is a practice I value. You can use the plugin however you like.
 
-## Markdown ^pmm-markdown
+## Markdown ^nmm-markdown
 
 - **A single editable file** holds the outline, content, and relationships.
 
-## Mind map ^pmm-mind-map
+## Mind map ^nmm-mind-map
 
 - **Edit the outline.** Double-click a node, then press **Tab** for a child or **Enter** for a sibling.
 - **Trace a relationship.** Hover the dashed arrow from **Markdown** to **Mind map** to highlight both endpoints.
@@ -38,5 +38,5 @@ PureMarkMap lets you edit the same note as Markdown or as a mind map. Markdown i
   | Formula $E=mc^2$ | LaTeX math |
   | Emphasis | Markdown formatting |
 
-- One note, two editing views ^pmm-view-summary
+- One note, two editing views ^nmm-view-summary
   - Fold **Mind map** to see the summary stay visible.
