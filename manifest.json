@@ -1,7 +1,7 @@
 {
   "id": "pure-mark-map",
   "name": "PureMarkMap",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minAppVersion": "1.15.1",
   "description": "Edit the same note as Markdown or as a mind map with arrows, branch summaries, editable tables, and resizable images.",
   "author": "donaldwu",
