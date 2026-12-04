@@ -58,6 +58,177 @@
   const results = [];
 
   const cases = {
+    async "Copy and cut rich branches and paste them as children"() {
+      const source = [
+        "---", "mindmap-arrows:", '  - "branch -> leaf"', "---", "# Root", "",
+        "- Branch ^branch", "  - Leaf ^leaf", "", "  | A |", "  | --- |", "  | Value |", "",
+        "- Target ^target", "",
+      ].join("\n");
+      const { view, read } = await open("branch clipboard", source);
+      const shortcut = (id, value) => {
+        title(view, id).click();
+        key(title(view, id), value, { ctrlKey: true });
+      };
+      shortcut("branch", "c");
+      check(await read() === source, "Copy changed the source");
+      shortcut("target", "v");
+      await view.pending;
+      const target = view.doc.resolve("target");
+      const [copy] = target.children;
+      check(copy?.text === "Branch" && copy.id !== "branch" && copy.children[0]?.id !== "leaf" &&
+        copy.tables[0]?.rows[1][0] === "Value" &&
+        view.doc.arrows.some(arrow => arrow.source === copy.id && arrow.target === copy.children[0].id),
+      "Paste failed to copy the subtree, table, IDs, or internal arrow");
+      const grip = title(view, copy.id);
+      const bounds = card(view, "leaf").getBoundingClientRect();
+      const dataTransfer = new DataTransfer();
+      const send = (element, type) => element.dispatchEvent(new DragEvent(type, {
+        dataTransfer, clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2,
+        bubbles: true, cancelable: true,
+      }));
+      send(grip, "dragstart");
+      send(view.canvas, "dragover");
+      check(view.dropPreview?.node.id === "leaf" && view.dropPreview.placement === "child",
+        "A pasted branch could not be dragged directly onto another node");
+      send(view.canvas, "drop");
+      await view.pending;
+      check(view.doc.resolve(copy.id)?.parent?.id === "leaf" &&
+        view.doc.resolve(copy.id).tables[0]?.rows[1][0] === "Value", "Dragging the pasted branch did not save its new position");
+      key(title(view, "target"), "z", { ctrlKey: true });
+      await view.pending;
+      key(title(view, "target"), "z", { ctrlKey: true });
+      await view.pending;
+      check(await read() === source, "Paste was not a single undo");
+      shortcut("branch", "x");
+      await view.pending;
+      check(!view.doc.resolve("branch"), "Cut left the branch in its original place");
+      const rect = title(view, "target").getBoundingClientRect();
+      clickContext(title(view, "target"), rect.x, rect.y);
+      (await menuItem("Paste as child")).click();
+      await view.pending;
+      check(view.doc.resolve("branch")?.parent === view.doc.resolve("target") &&
+        view.doc.arrows.some(arrow => arrow.source === "branch" && arrow.target === "leaf"),
+      "Pasting the cut branch did not restore its IDs and internal arrow");
+    },
+
+    async "Show fold on hover, add on selection, and only the count when collapsed"() {
+      const source = "# Root\n\n- Branch ^branch\n  - Child ^child\n    - Grandchild\n- Other ^other\n";
+      const { view, read } = await open("node actions", source);
+      const branch = () => card(view, "branch");
+      const button = label => branch().querySelector('.pmm-node-actions button[aria-label="' + label + '"]');
+      check(button("Add child").hidden && button("Collapse branch").hidden, "Unselected node showed mouse actions");
+      branch().dispatchEvent(new PointerEvent("pointerenter"));
+      check(button("Add child").hidden && !button("Collapse branch").hidden, "Hover did not reveal only the fold control");
+      branch().dispatchEvent(new PointerEvent("pointerleave"));
+      title(view, "branch").click();
+      check(!button("Add child").hidden && button("Collapse branch").hidden, "Selection without hover did not show only the plus");
+      branch().dispatchEvent(new PointerEvent("pointerenter"));
+      button("Collapse branch").click();
+      const pill = button("Show 2 hidden nodes");
+      const gap = pill?.getBoundingClientRect().left - branch().getBoundingClientRect().right;
+      check(pill?.textContent === "2" && gap >= 0 && gap < 10 * view.zoom && !card(view, "child"),
+        "The folded count was wrong or too far from the node");
+      branch().dispatchEvent(new PointerEvent("pointerenter"));
+      check(!pill.hidden && !button("Add child") && !button("Collapse branch"), "A collapsed node showed more than the count");
+      title(view, "other").click();
+      check(!pill.hidden, "The count should stay visible after deselection");
+      pill.click();
+      check(card(view, "child") && !button("Show 2 hidden nodes") && await read() === source,
+        "Clicking the count did not restore the branch without editing Markdown");
+      title(view, "branch").click();
+      button("Add child").click();
+      await view.pending;
+      await until(() => document.activeElement?.matches(".pmm-inline-edit"), "The new child did not receive focus");
+      check((await read()).includes("- Branch ^branch\n  - New node\n  - Child"), "The plus button did not add a child");
+      key(document.activeElement, "Escape");
+    },
+
+    async "Select a summary and delete a marquee selection with a descendant count"() {
+      const source = [
+        "---", "mindmap-arrows:", '  - "leaf-0 -> keep"', "mindmap-summaries:", '  - "branch -> summary"', "---",
+        "# Root ^root", "", "- Branch ^branch", ...Array.from({ length: 8 }, (_, i) => "  - Leaf " + i + " ^leaf-" + i),
+        "  - Summary ^summary", "- Extra ^extra", "- Keep ^keep", "",
+      ].join("\n");
+      const { view, read } = await open("bulk delete", source);
+      title(view, "summary").click();
+      check(card(view, "summary").classList.contains("pmm-selected"), "The clicked summary was not highlighted");
+      view.toggleFold(view.doc.resolve("branch"));
+      check(card(view, "summary").classList.contains("pmm-selected"), "The summary lost selection on rerender");
+      const marquee = (...ids) => {
+        const bounds = ids.map(id => card(view, id).getBoundingClientRect());
+        const left = Math.min(...bounds.map(box => box.left));
+        const top = Math.min(...bounds.map(box => box.top));
+        const bottom = Math.max(...bounds.map(box => box.bottom));
+        const canvas = view.canvas;
+        const capture = canvas.setPointerCapture;
+        canvas.setPointerCapture = () => {};
+        try {
+          for (const [type, x, y] of [["pointerdown", left - 3, top - 3], ["pointerup", left + 8, bottom + 3]]) {
+            canvas.dispatchEvent(new PointerEvent(type, {
+              button: 0, pointerId: 9, clientX: x, clientY: y, bubbles: true, cancelable: true,
+            }));
+          }
+        } finally { canvas.setPointerCapture = capture; }
+        check(document.activeElement === canvas &&
+          [...view.selected].map(node => node.id).join(",") === ids.join(","), "Marquee did not select exactly the intended nodes");
+      };
+      marquee("branch", "extra");
+      key(document.activeElement, "Delete");
+      modal = await until(() => [...document.querySelectorAll(".modal")]
+        .find(el => el.querySelector(".modal-title")?.textContent === "Delete 11 nodes?"), "Hidden descendants were omitted from the count");
+      [...modal.querySelectorAll("button")].find(button => button.textContent === "Cancel").click();
+      check(await read() === source, "Cancel changed the note");
+      const bounds = card(view, "branch").getBoundingClientRect();
+      clickContext(title(view, "branch"), bounds.x, bounds.y);
+      (await menuItem("Delete selected nodes (2)")).click();
+      modal = await until(() => [...document.querySelectorAll(".modal")]
+        .find(el => el.querySelector(".modal-title")?.textContent === "Delete 11 nodes?"), "Menu did not request batch confirmation");
+      [...modal.querySelectorAll("button")].find(button => button.textContent === "Delete nodes").click();
+      await view.pending;
+      check(await read() === "---\n---\n# Root ^root\n\n- Keep ^keep\n", "Batch deletion removed the wrong ranges or left stale relations");
+      key(title(view, "keep"), "z", { ctrlKey: true });
+      await view.pending;
+      check(await read() === source, "One undo did not restore the entire selection");
+
+      if (!view.collapsed.has("branch")) view.toggleFold(view.doc.resolve("branch"));
+      marquee("branch");
+      key(document.activeElement, "Delete");
+      await view.pending;
+      check(await read() === "---\n---\n# Root ^root\n\n- Extra ^extra\n- Keep ^keep\n", "Deleting exactly ten nodes did not proceed directly");
+    },
+
+    async "Paste an Obsidian image link into a node and follow later Markdown edits"() {
+      const source = "# Root\n\n- Picture ^picture\n- Other\n";
+      const { file, view, read } = await open("paste image", source);
+      const originalFiles = new Set(vault.getFiles());
+      const dataTransfer = new DataTransfer();
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHioAAAAASUVORK5CYII=", "base64");
+      dataTransfer.items.add(new File([png], "pixel.png", { type: "image/png" }));
+      key(title(view, "picture"), "F2");
+      const input = title(view, "picture").querySelector("textarea");
+      input.value = "Updated picture";
+      input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dataTransfer, bubbles: true, cancelable: true }));
+      await until(() => !view.pasting, "Image paste did not finish");
+      const saved = await read();
+      const embed = /^  (!\[\[([^\]\n]+)\]\]|!\[([^\]\n]*)\]\(([^\n]+)\))$/m.exec(saved);
+      check(embed, "Obsidian's image link was not stored in the node");
+      const href = (embed[2] || decodeURIComponent(embed[4])).split("|")[0];
+      const attachment = await until(() => app.metadataCache.getFirstLinkpathDest(href, file.path),
+        "Obsidian did not index the pasted attachment");
+      if (attachment && !originalFiles.has(attachment)) fixtures.push(attachment);
+      check(saved === "# Root\n\n- Updated picture ^picture\n  " + embed[1] + "\n- Other\n",
+        "Paste lost the node draft or changed unrelated Markdown");
+      const image = await until(() => card(view, "picture").querySelector("img"), "The saved embed did not render");
+      const resized = embed[2] ? "![[" + href + "|41]]" : "![" + (embed[3] || "") + "|41](" + embed[4] + ")";
+      const externalEdit = saved.replace(embed[1], resized);
+      await vault.modify(file, externalEdit);
+      await until(() => {
+        const rendered = card(view, "picture").querySelector("img");
+        return rendered && rendered !== image && rendered.getAttribute("width") === "41";
+      }, "The map did not render the externally edited embed");
+      check(await read() === externalEdit, "Rendering rewrote the external edit");
+    },
+
     async "Switch views at the cursor and restore the folded map after editing Markdown"() {
       const source = "# Root\n\n- Intro\n- Branch\n  - Hidden\n- Target\n";
       const file = await create("view switch", source);
@@ -67,10 +238,12 @@
       await plugin.open(file);
       let view = tab.view;
       check([...view.selected][0]?.text === "Target", "Opening the map ignored the Markdown cursor");
+      await until(() => !view.cameraPan, "Initial camera pan did not finish");
       const find = text => [...view.doc.nodes].find(node => node.text === text);
       view.toggleFold(find("Branch"));
       view.focusNode(find("Target"));
       view.setZoom(1.25);
+      view.recenter();
       const camera = JSON.stringify([view.pan, view.zoom]);
       const switchToMarkdown = async line => {
         view.toolbar.querySelector(".pmm-markdown-button").click();
@@ -85,10 +258,29 @@
       check([...view.selected][0]?.text === "Target" && !view.cards.has(find("Hidden")) &&
         JSON.stringify([view.pan, view.zoom]) === camera, "Returning lost the node, fold, or camera");
       const again = await switchToMarkdown(6);
-      again.setCursor({ line: 5, ch: 4 });
+      again.setCursor({ line: 3, ch: 4 });
+      await plugin.open(file);
+      view = tab.view;
+      check([...view.selected][0]?.text === "Intro" && !view.cameraPan &&
+        JSON.stringify([view.pan, view.zoom]) === camera, "Selecting a different visible node moved the camera");
+
+      view.cameraAnchor = null;
+      view.pan = { x: view.pan.x, y: view.canvas.clientHeight + 100 };
+      view.applyCamera();
+      const far = { ...view.pan };
+      const editorAtIntro = await switchToMarkdown(3);
+      editorAtIntro.setCursor({ line: 5, ch: 4 });
       await plugin.open(file);
       view = tab.view;
       check([...view.selected][0]?.text === "Hidden" && view.cards.has(find("Hidden")), "A new cursor position did not reveal its node");
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        check(view.cameraPan?.animation.effect.getKeyframes().length === 2, "An offscreen target did not start an animated pan");
+      }
+      await until(() => !view.cameraPan, "The return animation did not finish");
+      const target = view.cards.get(find("Hidden")).getBoundingClientRect();
+      const canvas = view.canvas.getBoundingClientRect();
+      check(view.pan.y !== far.y && view.zoom === 1.25 && target.top >= canvas.top &&
+        target.bottom <= canvas.bottom, "The camera did not bring the target into view at the original zoom");
     },
 
     async "Drag a branch with a table, callout, and code before, after, and into a node"() {
@@ -110,7 +302,7 @@
         send(grip, "dragstart");
         send(view.canvas, "dragover");
         check(view.dropPreview?.node.id === "target" && view.dropPreview.placement === placement &&
-          view.svg.querySelector(".pmm-drop-guide"), "Unexpected drop preview for " + placement);
+          view.svg.querySelector(child ? ".pmm-drop-child" : ".pmm-drop-sibling"), "Unexpected drop preview for " + placement);
         send(view.canvas, "drop");
         await view.pending;
         const moved = view.doc.resolve("move");
@@ -121,6 +313,56 @@
         const contents = child ? lines.map(line => line ? "  " + line : "").join("\n") : branch;
         check((await read()).includes(contents) && card(view, "move").querySelector("table"), "Branch lost content");
       }
+    },
+
+    async "Show a sibling guide and drop a list branch beside a demo-style heading"() {
+      const source = ["---", "mindmap-arrows:", '  - "markdown -> map"', "---", "# Root", "",
+        "## Markdown ^markdown", "", "- Move ^move", "  - Nested ^nested", "",
+        "## Mind map ^map", "", "- Keep here ^keep", ""].join("\n");
+      for (const [targetId, placement, order] of [
+        ["markdown", "before", ["move", "markdown", "map"]],
+        ["map", "after", ["markdown", "map", "move"]],
+      ]) {
+        const { view, read } = await open("drag beside heading " + placement, source);
+        const grip = title(view, "move");
+        const bounds = card(view, targetId).getBoundingClientRect();
+        const dataTransfer = new DataTransfer();
+        const send = (element, type) => element.dispatchEvent(new DragEvent(type, {
+          dataTransfer, clientX: bounds.left + bounds.width / 2,
+          clientY: placement === "before" ? bounds.top - 4 : bounds.bottom + 4, bubbles: true, cancelable: true,
+        }));
+        send(grip, "dragstart");
+        send(view.canvas, "dragover");
+        check(view.dropPreview?.node.id === targetId && view.dropPreview.placement === placement &&
+          view.svg.querySelector(".pmm-drop-sibling"), "Missing sibling guide for " + placement);
+        send(view.canvas, "drop");
+        await view.pending;
+        const moved = view.doc.resolve("move");
+        check(view.doc.roots[0].children.map(node => node.id).join() === order.join() &&
+          view.doc.resolve("nested").parent === moved && view.doc.resolve("keep").parent.id === "map",
+          "The saved outline has the wrong heading order or children");
+        const saved = await read();
+        check(saved.includes("## Move ^move\n- Nested ^nested") && saved.includes('  - "markdown -> map"'),
+          "The move lost branch content or changed the weak link");
+      }
+    },
+
+    async "Keep a node in place while editing and focus a new child"() {
+      const { view, read } = await open("edit feedback", "# Root\n\n- A long title that makes the width visible ^work\n");
+      const original = card(view, "work").getBoundingClientRect();
+      key(title(view, "work"), "F2");
+      const input = title(view, "work").querySelector("textarea");
+      input.value = "Short title";
+      input.dispatchEvent(new Event("input"));
+      const edited = card(view, "work").getBoundingClientRect();
+      check(["x", "y", "width"].every(key => Math.abs(original[key] - edited[key]) <= 1),
+        "The card moved or resized in width while editing");
+      key(input, "Tab");
+      await view.pending;
+      await until(() => document.activeElement?.matches(".pmm-inline-edit") &&
+        document.activeElement.value === "New node", "A new child did not receive edit focus");
+      check((await read()).includes("- Short title ^work\n  - New node"), "Tab lost the edit or inserted the child in the wrong place");
+      key(document.activeElement, "Escape");
     },
 
     async "Open and edit a mixed Markdown note with explicit confirmation for hidden content"() {
@@ -263,13 +505,15 @@
         const result = card(view, "claim").querySelectorAll("a.internal-link");
         return result.length === 2 && result;
       }, "Saved links did not render");
-      const camera = JSON.stringify([view.pan, view.zoom]);
+      const camera = { ...view.pan, zoom: view.zoom };
       links[0].click();
       const pane = await until(() => workspace.getLeavesOfType("pure-mark-map-reference")[0], "Reference pane did not open");
       const content = () => pane.view.contentEl.querySelector(".pmm-reference-body");
       await until(() => content()?.querySelector("h2")?.textContent === "Target section", "Sidebar did not render the target heading");
-      check(!content().textContent.includes("Unrelated text.") && tab.view === view &&
-        JSON.stringify([view.pan, view.zoom]) === camera, "Sidebar showed unrelated text or moved the map");
+      check(!content().textContent.includes("Unrelated text.") && tab.view === view, "Sidebar showed unrelated text or replaced the map");
+      check(view.zoom === camera.zoom && Math.abs(view.pan.x - camera.x) < 1 &&
+        Math.abs(view.pan.y - camera.y) < 1,
+        "Sidebar moved the map from " + JSON.stringify(camera) + " to " + JSON.stringify(view.pan));
       links[1].click();
       await until(() => content()?.textContent.trim() === "Evidence text.", "Sidebar did not render the target block");
       pane.detach();
@@ -284,6 +528,9 @@
       const { view, read } = await open("arrow layering", source);
       const label = () => view.canvas.querySelector(".pmm-arrow-label");
       const hits = () => view.canvas.querySelectorAll(".pmm-arrow-hit").length;
+      const labeled = () => view.arrowPaths.get("branch leaf");
+      const point = (element, type, relatedTarget = null) =>
+        element.dispatchEvent(new PointerEvent(type, { relatedTarget }));
       const fold = async () => {
         const rect = title(view, "branch").getBoundingClientRect();
         clickContext(title(view, "branch"), rect.x, rect.y);
@@ -294,6 +541,20 @@
         check(card(view, "leaf") && hits() === 2, "Expanding did not restore arrows");
       };
       check(hits() === 2 && getComputedStyle(label()).display === "none", "Unexpected default Arrow mode");
+      point(labeled().hit, "pointerenter");
+      check(labeled().label.hidden && labeled().topLine.style.visibility === "hidden", "The arrow rose before the hover delay");
+      point(labeled().hit, "pointerleave");
+      await new Promise(resolve => setTimeout(resolve, 270));
+      check(labeled().label.hidden && labeled().topLine.style.visibility === "hidden", "A quick pass raised the arrow");
+      point(labeled().hit, "pointerenter");
+      await until(() => !labeled().label.hidden && labeled().line.style.visibility === "hidden" &&
+        labeled().topLine.style.visibility !== "hidden", "Sustained hover did not raise the arrow and show the label");
+      const { hit, line, label: preview } = labeled();
+      point(hit, "pointerleave", preview);
+      point(preview, "pointerenter", hit);
+      check(!preview.hidden, "Moving onto the label cleared the preview");
+      point(preview, "pointerleave");
+      check(preview.hidden && line.style.visibility !== "hidden", "Leaving the arrow kept it above the nodes");
       title(view, "leaf").click();
       check(getComputedStyle(label()).display !== "none", "Endpoint click did not reveal label");
       await fold();

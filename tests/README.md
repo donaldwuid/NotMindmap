@@ -1,11 +1,24 @@
-# PureMarkMap regression tests
+# PureMarkMap development and testing
 
-Run the full regression suite after changes to plugin behavior and before a release. It reports pass or fail as text.
+## Build from a checkout
+
+Run `node test.cjs` from the repository root with Node.js 24. No package installation is needed. This builds `main.js`, checks its syntax, and runs the source-level Markdown tests without Obsidian. To build only, run `node build.cjs`.
+
+## Set up a test vault
+
+1. Create or open a test vault in Obsidian Desktop. Use the default `.obsidian` configuration folder.
+2. Create `.obsidian/plugins/pure-mark-map/` in that vault and copy `main.js`, `manifest.json`, and `styles.css` from the repository into it.
+3. In Obsidian, enable **PureMarkMap** under **Settings → Community plugins**. Reopen Obsidian if it has not picked up the new plugin files. For a manual check, copy the repository's `Demo.md` into the vault and run **PureMarkMap: Open as mind map** from the command palette.
+4. Enable and register the Obsidian CLI in **Settings → General**. Verify that `obsidian help` works in your terminal.
+
+## Run the full regression suite
+
+Keep the test vault open, close any **Mind map reference** pane, and run this from the repository root after changes to plugin behavior and before a release. Substitute your vault's name and absolute path.
 
 ```sh
 node test.cjs --install --vault "Test vault" --vault-path "/path/to/Test vault"
 ```
 
-Open the development vault in Obsidian desktop with the Obsidian CLI on your PATH and PureMarkMap already installed and enabled. Close any open **Mind map reference** pane. The command builds and checks the plugin, runs the source tests, verifies the open vault path, installs the JavaScript and stylesheet, reloads the plugin, and runs the UI suite. Omit `--install` to test matching files already installed in the vault. The UI suite uses a temporary tab and trashes its synthetic notes when it finishes.
+The command runs the build and source tests, verifies the open vault path, installs the generated JavaScript and stylesheet, reloads the plugin, and runs the UI suite. Omit `--install` to test matching files already installed in the vault. The UI suite uses a temporary tab and trashes its synthetic notes when it finishes.
 
-Run `node test.cjs` for the build check and source-level Markdown tests without Obsidian. The full command adds DOM and SVG assertions, hit testing, and synthetic click, keyboard, and drag events in the running app. It also checks the saved Markdown. Physical pointer behavior and visual appearance are outside this suite.
+UI tests assert DOM and SVG state, hit testing, and saved Markdown after synthetic click, keyboard, and drag events in the running app. Use the demo for manual checks of pointer feel and visual appearance.

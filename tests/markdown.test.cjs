@@ -54,6 +54,26 @@ test("move an ID-free branch with its descendants and retain CRLF", () => {
   assert.equal(plain(result).nodes.find(item => item.line === destination).text, "Alpha");
 });
 
+test("move a list branch to either side of a heading and preserve its Markdown content", () => {
+  const source = "# Root\r\n\r\n## Markdown ^md\r\n\r\n- Move ^move\r\n  Detail.\r\n\r\n  | A |\r\n  | --- |\r\n  | A1 |\r\n\r\n  - Nested ^nested\r\n\r\n## Mind map ^map\r\n\r\n- Keep here\r\n";
+  for (const placement of ["before", "after"]) {
+    const doc = plain(source);
+    const line = doc.move(doc.resolve("move"), doc.resolve("map"), placement);
+    const result = doc.result();
+    const updated = plain(result);
+    const moved = updated.resolve("move");
+    assert.deepEqual(updated.roots[0].children.map(node => node.id),
+      placement === "before" ? ["md", "move", "map"] : ["md", "map", "move"]);
+    assert.equal(moved.line, line);
+    assert.equal(moved.level, 2);
+    assert.deepEqual(moved.detail, ["Detail."]);
+    assert.equal(moved.tables.length, 1);
+    assert.equal(updated.resolve("nested").parent, moved);
+    assert.equal(updated.resolve("map").children[0].text, "Keep here");
+    assert.ok(result.includes("## Move ^move\r\n\r\nDetail.\r\n\r\n| A |\r\n| --- |\r\n| A1 |\r\n\r\n- Nested ^nested"));
+  }
+});
+
 test("nest a heading after the target's direct list items", () => {
   const doc = plain("# Target\n\n- Keep here\n\n# Move\n\n- Move too\n");
   const [target, , branch] = doc.nodes;

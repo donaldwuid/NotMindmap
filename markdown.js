@@ -464,24 +464,41 @@ class Document {
   }
 
   hasUnrepresentedContent(node) {
-    const end = this.branchEnd(node);
+    return this.rangeHasUnrepresentedContent(node.line, this.branchEnd(node));
+  }
+
+  rangeHasUnrepresentedContent(start, end) {
     const represented = new Set();
-    const mark = (start, stop) => {
-      for (let line = start; line < stop; line++) represented.add(line);
+    const mark = (first, stop) => {
+      for (let line = first; line < stop; line++) represented.add(line);
     };
     for (const item of this.nodes) {
-      if (item.line < node.line || item.line >= end) continue;
+      if (item.line < start || item.line >= end) continue;
       mark(item.line, item.titleEnd);
       if (item.detailRange) mark(...item.detailRange);
       for (const table of item.tables) mark(table.start, table.end);
     }
-    return this.lines.slice(node.line, end).some((line, index) => line.trim() && !represented.has(node.line + index));
+    return this.lines.slice(start, end).some((line, index) => line.trim() && !represented.has(start + index));
+  }
+
+  deletionPlan(nodes) {
+    const ranges = [];
+    for (const node of [...nodes].sort((a, b) => a.line - b.line)) {
+      const previous = ranges.at(-1);
+      if (previous && node.line < previous[1]) continue;
+      ranges.push([node.line, this.branchEnd(node)]);
+    }
+    const removed = this.nodes.filter(item => ranges.some(([start, end]) => item.line >= start && item.line < end));
+    const hidden = ranges.some(([start, end]) => this.rangeHasUnrepresentedContent(start, end));
+    return { ranges, removed, hidden };
   }
 
   deleteBranch(node) {
-    const end = this.branchEnd(node);
-    const removed = new Set(this.nodes.filter(item => item.line >= node.line && item.line < end &&
-      item.id && !this.duplicates.has(item.id)).map(item => item.id));
+    this.deleteBranches(this.deletionPlan([node]));
+  }
+
+  deleteBranches({ ranges, removed: nodes }) {
+    const removed = new Set(nodes.filter(item => item.id && !this.duplicates.has(item.id)).map(item => item.id));
     const arrows = this.arrows.filter(({ source, target }) => !removed.has(source) && !removed.has(target));
     const summaries = this.summaries.flatMap(entry => {
       if (removed.has(entry.source) || removed.has(entry.target)) return [];
@@ -491,7 +508,90 @@ class Document {
     });
     if (arrows.length !== this.arrows.length) this.setRelations(ARROWS, arrows);
     if (JSON.stringify(summaries) !== JSON.stringify(this.summaries)) this.setRelations(SUMMARIES, summaries);
-    this.replace(this.offsets[node.line], this.offsets[end], "");
+    for (const [start, end] of ranges) this.replace(this.offsets[start], this.offsets[end], "");
+  }
+
+  copyBranches({ ranges, removed }) {
+    const ids = new Set(removed.map(node => node.id).filter(id => this.resolve(id)));
+    return {
+      branches: ranges.map(([start, end]) => ({
+        rows: this.lines.slice(start, end),
+        nodes: removed.filter(node => node.line >= start && node.line < end),
+        start,
+      })),
+      arrows: this.arrows.filter(({ source, target }) => ids.has(source) && ids.has(target)),
+      summaries: this.summaries.filter(({ source, members, target }) =>
+        ids.has(target) && (members || [source]).every(id => ids.has(id))),
+    };
+  }
+
+  pasteBranches(target, clipboard) {
+    const destination = target.heading ? 0 : target.contentIndent;
+    const ids = new Map();
+    const rows = [];
+    const expected = [];
+    for (const branch of clipboard.branches) {
+      const root = branch.nodes[0];
+      const base = width(root.indent);
+      const byLine = new Map(branch.nodes.map(node => [node.line, node]));
+      const pasted = new Map();
+      let headingIndent = 0;
+      for (const [index, text] of branch.rows.entries()) {
+        const line = branch.start + index;
+        const node = byLine.get(line);
+        if (!node && byLine.get(line - 1)?.setext) continue;
+        if (node?.heading) {
+          headingIndent = node === root ? 0 : pasted.get(node.parent).indent + 2;
+        }
+        let indent = destination + headingIndent;
+        let value = text;
+        if (node?.heading) {
+          value = "- " + node.text;
+        } else if (text.trim()) {
+          const whitespace = /^[ \t]*/.exec(text)[0];
+          indent += width(whitespace) - (root.heading ? 0 : base) + (root.heading ? 2 : 0);
+          value = text.slice(whitespace.length);
+        }
+        if (node?.id) {
+          const id = clipboard.cut && !this.reservedIds.has(node.id) ? node.id : this.newId();
+          this.reservedIds.add(id);
+          if (!ids.has(node.id)) ids.set(node.id, id);
+          if (!node.heading) value = value.replace(/\s+\^[a-zA-Z0-9-]+\s*$/, "");
+          value += " ^" + id;
+        }
+        if (node) {
+          const entry = { row: rows.length, indent: indent - destination, parent: pasted.get(node.parent), text: node.text };
+          pasted.set(node, entry);
+          expected.push(entry);
+        }
+        rows.push(value.trim() ? " ".repeat(Math.max(0, indent)) + value : "");
+      }
+      while (rows.at(-1) === "") rows.pop();
+      rows.push("");
+    }
+    const line = this.childLine(target);
+    const blank = target.heading && this.lines[line - 1]?.trim();
+    const first = this.insertAt(line, (blank ? this.eol : "") + rows.join(this.eol)) + (blank ? 1 : 0);
+    const draft = new Document(this.result(), this.parseYaml);
+    const inserted = new Map(draft.nodes.map(node => [node.line, node]));
+    const parent = inserted.get(target.line);
+    const actual = draft.nodes.filter(node => node.line >= first && node.line < first + rows.length);
+    if (actual.length !== expected.length || expected.some(entry => {
+      const node = inserted.get(first + entry.row);
+      return !node || node.text !== entry.text || node.parent !==
+        (entry.parent ? inserted.get(first + entry.parent.row) : parent);
+    })) throw new Error("The pasted branches could not be represented under this node.");
+    const arrows = clipboard.arrows.map(({ source, target, label }) => ({ source: ids.get(source), target: ids.get(target), label }));
+    const summaries = clipboard.summaries.map(entry => entry.members ?
+      { members: entry.members.map(id => ids.get(id)), target: ids.get(entry.target) } :
+      { source: ids.get(entry.source), target: ids.get(entry.target) });
+    // Write properties after checking line offsets, since frontmatter can shift the inserted nodes.
+    if (arrows.length) draft.setRelations(ARROWS, [...draft.arrows, ...arrows]);
+    if (summaries.length) draft.setRelations(SUMMARIES, [...draft.summaries, ...summaries]);
+    const result = draft.result();
+    const final = new Document(result, this.parseYaml);
+    this.replaceWith(result);
+    return first + final.close - draft.close;
   }
 
   listEnd(node) {
@@ -520,17 +620,19 @@ class Document {
     const parent = placement === "child" ? target : target.parent;
     const to = siblings(parent);
     const expected = to.filter(item => item !== node);
+    const promote = !node.heading && target.heading && placement !== "child";
     const index = placement === "child" ? (node.heading ? expected.findIndex(item => item.heading) : 0) :
       expected.indexOf(target) + (placement === "after" ? 1 : 0);
     expected.splice(index < 0 ? expected.length : index, 0, node);
     const edits = this.edits.length;
     try {
-      const line = this.moveBranch(node, target, placement);
+      const line = this.moveBranch(node, target, placement, promote);
       const draft = new Document(this.result(), this.parseYaml);
       const matches = (actual, original) => actual.length === original.length && actual.every((item, i) => {
         const prior = original[i];
         const children = prior === parent ? expected : prior.children === from ? from.filter(child => child !== node) : prior.children;
-        return item.heading === prior.heading && item.id === prior.id && item.text === prior.text &&
+        return item.heading === (prior.heading || (prior === node && promote)) &&
+          item.id === prior.id && item.text === prior.text &&
           (prior !== node || item.line === line) && matches(item.children, children);
       });
       const roots = to === this.roots ? expected : from === this.roots ? from.filter(item => item !== node) : this.roots;
@@ -542,18 +644,18 @@ class Document {
     }
   }
 
-  moveBranch(node, target, placement) {
+  moveBranch(node, target, placement, promote) {
+    const endOfHeading = item => Math.min(this.headingEnd(item),
+      this.lines.at(-1) === "" ? this.lines.length - 1 : this.lines.length);
     if (node.heading) {
       if (!target.heading) throw new Error("Move heading branches next to other headings.");
-      const endOf = item => Math.min(this.headingEnd(item),
-        this.lines.at(-1) === "" ? this.lines.length - 1 : this.lines.length);
-      const end = endOf(node);
+      const end = endOfHeading(node);
       const widthChange = target.level - node.level + (placement === "child" ? 1 : 0);
       const headings = new Map(this.nodes.filter(item => item.heading && item.line >= node.line && item.line < end)
         .map(item => [item.line, item]));
       if ([...headings.values()].some(item => item.level + widthChange > 6)) throw new Error("This move would exceed six heading levels.");
-      const destination = placement === "before" ? target.line : placement === "after" ? endOf(target) :
-        target.children.find(item => item.heading)?.line ?? endOf(target);
+      const destination = placement === "before" ? target.line : placement === "after" ? endOfHeading(target) :
+        target.children.find(item => item.heading)?.line ?? endOfHeading(target);
       const rows = this.lines.slice(node.line, end).map((text, index) => {
         const heading = headings.get(node.line + index);
         if (headings.get(node.line + index - 1)?.setext && widthChange) return null;
@@ -564,17 +666,22 @@ class Document {
       }).filter(text => text !== null);
       return this.relocate(node.line, end, destination, rows, true);
     }
-    if (placement !== "child" && target.heading) throw new Error("A list item cannot be a sibling of a heading.");
     const start = node.line;
     const end = this.listEnd(node);
-    const line = placement === "child" ? this.childLine(target) : placement === "before" ? target.line : this.listEnd(target);
-    const base = width(node.indent);
-    const dest = placement === "child" ? (target.heading ? 0 : target.contentIndent) : width(target.indent);
-    const moved = this.lines.slice(start, end).map(text => {
+    const line = placement === "child" ? this.childLine(target) : placement === "before" ? target.line :
+      target.heading ? endOfHeading(target) : this.listEnd(target);
+    const base = promote ? node.contentIndent : width(node.indent);
+    const dest = target.heading ? 0 : placement === "child" ? target.contentIndent : width(target.indent);
+    const moved = this.lines.slice(start + (promote ? 1 : 0), end).map(text => {
       if (!text.trim()) return text;
       const indent = /^[ \t]*/.exec(text)[0];
       return " ".repeat(dest + width(indent) - base) + text.slice(indent.length);
     });
+    if (promote) {
+      // A list after a heading belongs to it. Use a heading to persist an exact sibling position.
+      if (node.detail.length) moved.unshift("");
+      moved.unshift("#".repeat(target.level) + " " + node.raw);
+    }
     return this.relocate(start, end, line, moved, target.heading);
   }
 

@@ -14,6 +14,8 @@ Edit the same Obsidian note as Markdown or as a mind map. Every edit is saved in
 
 Open [the demo note](Demo.md) with **Open as mind map** to try it in Obsidian desktop.
 
+See [development and testing](tests/README.md) to build PureMarkMap from a checkout and run its regression tests.
+
 ## Why I built it
 
 AI can draft much of a document. I still want to stay in the loop when deciding how my ideas and experience fit together. Moving, grouping, and summarizing nodes by hand helps me understand the material and remember how I organized it. When AI restructures a note in one pass, I can lose the landmarks I use to find my way back. This is how I like to work with PureMarkMap. Use it however it fits your workflow.

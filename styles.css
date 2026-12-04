@@ -1,7 +1,11 @@
 .pmm {
   --pmm-line: var(--interactive-accent);
   --pmm-arrow-highlight: color-mix(in srgb, var(--pmm-line) 72%, var(--text-normal));
-  --pmm-summary: var(--color-orange);
+  --pmm-summary: color-mix(in srgb, var(--color-orange) 82%, var(--text-normal));
+  --pmm-branch-stroke: color-mix(in srgb, var(--text-normal) 48%, var(--background-secondary));
+  --pmm-branch-width: 1.6px;
+  --pmm-border: color-mix(in srgb, var(--background-modifier-border) 76%, var(--background-primary));
+  --pmm-surface: color-mix(in srgb, var(--background-primary) 93%, var(--background-secondary));
   --pmm-font: "Inter", var(--font-interface);
   display: flex;
   flex-direction: column;
@@ -14,7 +18,7 @@
   gap: 6px 10px;
   flex-wrap: wrap;
   padding: 8px 14px;
-  border-bottom: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--pmm-border);
   background: var(--background-primary);
 }
 .pmm-tool-group {
@@ -22,7 +26,7 @@
   align-items: center;
   gap: 3px;
   padding-inline-start: 9px;
-  border-inline-start: 1px solid var(--background-modifier-border);
+  border-inline-start: 1px solid var(--pmm-border);
 }
 .pmm-view-tools { margin-inline-start: auto; }
 .pmm-toolbar button {
@@ -40,14 +44,17 @@
 }
 .pmm-toolbar button[hidden], .pmm-status:empty { display: none; }
 .pmm-toolbar button:not(:disabled):hover { background: var(--background-modifier-hover); }
-.pmm-toolbar .pmm-markdown-button,
-.pmm-toolbar .pmm-markdown-button:hover {
-  background: var(--interactive-accent);
-  color: var(--text-on-accent);
+.pmm-toolbar .pmm-markdown-button {
+  background: color-mix(in srgb, var(--pmm-line) 8%, var(--background-primary));
+  color: var(--text-normal);
+  border: 1px solid color-mix(in srgb, var(--pmm-line) 22%, var(--pmm-border));
   font-weight: 600;
 }
-.pmm-toolbar .pmm-markdown-button:hover { background: var(--interactive-accent-hover); }
-.pmm-toolbar .pmm-arrow-mode-button { background: var(--background-secondary); }
+.pmm-toolbar .pmm-markdown-button:not(:disabled):hover {
+  background: color-mix(in srgb, var(--pmm-line) 15%, var(--background-primary));
+}
+.pmm-toolbar .pmm-markdown-button svg { color: var(--text-accent); }
+.pmm-toolbar .pmm-arrow-mode-button { color: var(--text-muted); }
 .pmm-toolbar .pmm-icon-button { padding: 0; }
 .pmm-toolbar svg { width: 15px; height: 15px; }
 .pmm-toolbar-icon { display: inline-flex; }
@@ -72,13 +79,14 @@
   min-height: 0;
   overflow: hidden;
   background-color: var(--background-secondary);
-  background-image: radial-gradient(var(--background-modifier-border) 1px, transparent 1px);
-  background-size: 18px 18px;
+  background-image: radial-gradient(color-mix(in srgb, var(--text-muted) 14%, transparent) .75px, transparent .9px);
+  background-size: 20px 20px;
   overflow-anchor: none;
   cursor: default;
   touch-action: none;
 }
 .pmm-canvas.pmm-panning { cursor: grabbing; user-select: none; }
+.pmm-canvas:focus { outline: none; }
 .pmm-canvas.pmm-selecting, .pmm-canvas.pmm-connecting { cursor: crosshair; user-select: none; }
 .pmm-marquee {
   position: absolute;
@@ -90,32 +98,34 @@
 .pmm-surface { position: relative; width: 100%; height: 100%; }
 .pmm-stage { position: absolute; width: max-content; transform-origin: top left; }
 .pmm-tree { display: grid; gap: 16px; padding: 36px 65px 36px 36px; width: max-content; pointer-events: none; }
-.pmm-branch { display: flex; align-items: center; column-gap: 44px; width: max-content; }
-.pmm-children, .pmm-summary-detail, .pmm-summary-list { display: grid; gap: 12px; }
+.pmm-branch { display: flex; align-items: center; column-gap: 54px; width: max-content; }
+.pmm-children, .pmm-summary-list { display: grid; gap: 12px; }
+.pmm-card:has(.pmm-fold) + .pmm-summary-list { margin-inline-start: 34px; }
 .pmm-card {
   pointer-events: auto;
   cursor: default;
-  background: var(--background-primary);
+  background: linear-gradient(155deg, var(--background-primary), var(--pmm-surface));
   position: relative;
-  border: 1px solid var(--background-modifier-border);
+  box-sizing: border-box;
+  border: 1px solid var(--pmm-border);
   border-radius: 10px;
   min-width: 136px;
   max-width: 550px;
-  padding: 6px 8px 6px 12px;
-  box-shadow: 0 2px 7px rgb(0 0 0 / 7%);
+  padding: 6px 12px;
+  box-shadow: inset 0 1px color-mix(in srgb, var(--text-normal) 4%, transparent), 0 2px 4px rgb(0 0 0 / 5%);
   z-index: 1;
 }
 .pmm-card:focus-within, .pmm-card:hover { border-color: var(--background-modifier-border-hover); }
-.pmm-card.pmm-target, .pmm-card.pmm-selected { border-color: var(--pmm-line); outline: 2px solid var(--pmm-line); }
+.pmm-card.pmm-target, .pmm-card.pmm-selected { border-color: var(--pmm-line); outline: 1px solid var(--pmm-line); }
 .pmm-card.pmm-root {
-  padding: 12px 16px;
-  border-color: var(--pmm-line);
-  border-inline-start-width: 4px;
-  background: color-mix(in srgb, var(--pmm-line) 12%, var(--background-primary));
+  padding: 13px 18px;
+  border-color: color-mix(in srgb, var(--pmm-line) 34%, var(--pmm-border));
+  border-inline-start-width: 3px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--pmm-line) 7%, var(--background-primary)), var(--background-primary));
 }
 .pmm-root > .pmm-node-row .pmm-title { font-size: 1.18em; font-weight: 700; }
 .pmm-connecting .pmm-card .pmm-title { cursor: crosshair; }
-.pmm-summary { border-color: var(--pmm-summary); }
+.pmm-summary { border-color: color-mix(in srgb, var(--pmm-summary) 54%, var(--pmm-border)); }
 .pmm-node-row { display: flex; align-items: center; gap: 7px; }
 .pmm-title { flex: 1; color: var(--text-normal); cursor: text; min-width: 0; overflow-wrap: anywhere; padding: 4px 0; }
 .pmm-title[draggable=true] { cursor: grab; }
@@ -160,32 +170,47 @@
   overflow: hidden;
 }
 .pmm-title .pmm-inline-edit:focus { outline: none; box-shadow: none; }
-.pmm-card:has(.pmm-inline-edit) { border-color: var(--pmm-line); }
+.pmm-card:has(.pmm-inline-edit) { border-color: var(--pmm-line); outline: 1px solid var(--pmm-line); }
 .pmm-node-text p, .pmm-cell p { margin: 0; }
 .pmm-node-text > :first-child, .pmm-cell > :first-child { margin-block-start: 0; }
 .pmm-node-text > :last-child, .pmm-cell > :last-child { margin-block-end: 0; }
-.pmm-fold-slot { display: grid; place-items: center; position: relative; z-index: 1; min-height: 26px; }
-.pmm-fold-slot .pmm-fold {
+.pmm-node-actions {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-inline-start: 6px;
+}
+.pmm-node-actions button {
   pointer-events: auto;
   border-radius: 999px;
-  height: 26px;
-  min-width: 26px;
-  padding: 0 8px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 5px;
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
   cursor: pointer;
+  background: var(--pmm-surface);
+  border: 1px solid var(--pmm-border);
+  box-shadow: none;
 }
+.pmm-node-actions button[hidden] { display: none; }
+.pmm-node-actions button:hover { color: var(--text-normal); border-color: var(--background-modifier-border-hover); }
 .pmm-lines { position: absolute; width: 100%; height: 100%; inset: 0; overflow: visible; pointer-events: none; }
 .pmm-lines path { fill: none; }
 .pmm-lines .pmm-tip { fill: var(--pmm-line); }
-.pmm-branch-edge { stroke: var(--background-modifier-border-hover); stroke-width: 1.8; }
+.pmm-branch-edge { stroke: var(--pmm-branch-stroke); stroke-width: var(--pmm-branch-width); }
 .pmm-arrow, .pmm-drag {
   stroke: var(--pmm-line);
   stroke-width: 1.6;
   stroke-dasharray: 5 4;
   stroke-linecap: round;
 }
-.pmm-drop-guide { stroke: var(--pmm-line); stroke-width: 2.5; stroke-dasharray: 5 3; }
+.pmm-drop-guide { stroke: var(--pmm-line); stroke-width: 2; stroke-linecap: round; }
+.pmm-drop-guide.pmm-drop-child { stroke-dasharray: 4 3; }
 .pmm-bracket { stroke: var(--pmm-summary); stroke-width: 2; }
 .pmm-summary-member { stroke: var(--pmm-summary); stroke-width: 1.25; stroke-dasharray: 3 3; opacity: .65; }
 .pmm-arrow-hit { pointer-events: stroke; cursor: pointer; stroke: transparent; stroke-width: 12; outline: none; }
