@@ -75,6 +75,7 @@
     async "Touch pan, pinch, and cancellation do not produce a long press"() {
       const { view, read } = await open("touch camera", "# Root\n\n- Node ^node\n");
       const canvas = view.canvas;
+      check(canvas.dataset.ignoreSwipe === "true", "The canvas did not opt out of Obsidian swipe actions");
       const [x, y] = center(canvas);
       const before = { ...view.pan };
       touch(canvas, "pointerdown", x, y);

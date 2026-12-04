@@ -92,7 +92,7 @@ class MindMapView extends FileView {
     this.touchCancel.hidden = true;
     this.status = this.toolbar.createSpan("pmm-status");
     this.status.setAttribute("role", "status");
-    this.canvas = this.contentEl.createDiv("pmm-canvas");
+    this.canvas = this.contentEl.createDiv({ cls: "pmm-canvas", attr: { "data-ignore-swipe": "true" } });
     this.canvas.tabIndex = -1;
     this.canvas.addEventListener("pointerdown", event => {
       this.lastCanvasPointer = event.pointerType;
