@@ -1,6 +1,6 @@
 # PureMarkMap
 
-Edit the same Obsidian note as Markdown or as a mind map. Every edit is saved in the original Markdown file.
+Edit the same Obsidian note as Markdown or as a mind map on desktop and mobile. Every edit is saved in the original Markdown file.
 
 ![The same Obsidian note side by side in Markdown and PureMarkMap, with the Open as mind map command highlighted](assets/demo.jpg)
 
@@ -14,11 +14,13 @@ Edit the same Obsidian note as Markdown or as a mind map. Every edit is saved in
 
 ## Installation
 
-In Obsidian Desktop, go to **Settings → Community plugins → Browse**, search for **PureMarkMap**, then select **Install** and **Enable**.
+In Obsidian, go to **Settings → Community plugins → Browse**, search for **PureMarkMap**, then select **Install** and **Enable**.
 
 ## Usage
 
 Open a Markdown note (or copy [the demo note](Demo.md) into your vault), then run **PureMarkMap: Open as mind map** from the command palette. Select **Markdown** in the toolbar to switch back.
+
+On mobile, drag the canvas to pan and pinch to zoom. Press and hold a node or the canvas for actions. To draw an arrow, hold the starting node, choose **Add arrow to another node**, and tap the destination.
 
 See [development and testing](tests/README.md) to build PureMarkMap from a checkout and run its regression tests.
 

@@ -1,11 +1,13 @@
 "use strict";
 
-const { FileView, ItemView, Notice, Plugin, MarkdownRenderer, Component, Modal, SuggestModal, Menu, parseLinktext, parseYaml, resolveSubpath, setIcon } = require("obsidian");
+const { FileView, ItemView, Notice, Plugin, MarkdownRenderer, Component, Modal, SuggestModal, Menu, Platform, parseLinktext, parseYaml, resolveSubpath, setIcon } = require("obsidian");
 const { Document, ARROWS, SUMMARIES, cellText, commonAncestor } = require("./markdown");
 
 const VIEW = "pure-mark-map";
 const REFERENCE_VIEW = "pure-mark-map-reference";
 const SVG = "http://www.w3.org/2000/svg";
+const HOLD_MS = 500;
+const TOUCH_SLOP = 9;
 const ARROW_MODES = {
   bottom: "Bottom",
   top: "Top",
@@ -35,6 +37,7 @@ class MindMapView extends FileView {
     this.pending = Promise.resolve();
     this.undoStack = [];
     this.redoStack = [];
+    this.touchPoints = new Map();
   }
 
   getViewType() { return VIEW; }
@@ -44,6 +47,8 @@ class MindMapView extends FileView {
 
   async onOpen() {
     this.contentEl.addClass("pmm");
+    this.touchUI = Platform.isMobile || this.contentEl.ownerDocument.defaultView.matchMedia("(pointer: coarse)").matches;
+    this.contentEl.classList.toggle("pmm-touch", this.touchUI);
     this.toolbar = this.contentEl.createDiv("pmm-toolbar");
     const markdown = this.button(this.toolbar, "Markdown", () => this.openMarkdown(), "Back to Markdown");
     markdown.classList.add("pmm-markdown-button");
@@ -61,7 +66,7 @@ class MindMapView extends FileView {
     this.backButton.hidden = true;
     this.exitFocusButton = this.button(navigation, "Exit branch focus", () => this.restoreView("branchReturn"));
     this.exitFocusButton.hidden = true;
-    const zoom = this.toolbar.createDiv({ cls: "pmm-tool-group", attr: { role: "group", "aria-label": "Canvas" } });
+    const zoom = this.toolbar.createDiv({ cls: "pmm-tool-group pmm-zoom-tools", attr: { role: "group", "aria-label": "Canvas" } });
     this.toolbarIcon(zoom, "locate-fixed", "Recenter map", () => this.recenter());
     this.button(zoom, "−", () => this.setZoom(this.zoom / 1.15), "Zoom out");
     this.zoomButton = this.button(zoom, "100%", () => this.setZoom(1), "Reset zoom");
@@ -76,11 +81,50 @@ class MindMapView extends FileView {
     this.arrowModeButton.classList.add("pmm-arrow-mode-button");
     this.arrowModeButton.setAttribute("aria-haspopup", "menu");
     this.updateArrowModeButton();
+    const touchTools = this.toolbar.createDiv("pmm-tool-group pmm-touch-tools");
+    const more = this.toolbarIcon(touchTools, "ellipsis", "Map actions", () => {
+      const box = more.getBoundingClientRect();
+      this.canvasMenu({ clientX: box.left, clientY: box.bottom }, true);
+    });
+    this.touchHint = this.toolbar.createSpan({ cls: "pmm-touch-hint", attr: { role: "status" } });
+    this.touchCancel = this.button(this.toolbar, "Cancel", () => this.resetTouchMode());
+    this.touchCancel.classList.add("pmm-touch-cancel");
+    this.touchCancel.hidden = true;
     this.status = this.toolbar.createSpan("pmm-status");
     this.status.setAttribute("role", "status");
     this.canvas = this.contentEl.createDiv("pmm-canvas");
     this.canvas.tabIndex = -1;
-    this.canvas.addEventListener("pointerdown", event => this.startCanvasGesture(event));
+    this.canvas.addEventListener("pointerdown", event => {
+      this.lastCanvasPointer = event.pointerType;
+      if (event.pointerType === "touch") this.startTouch(event);
+      else this.startCanvasGesture(event);
+    });
+    this.canvas.addEventListener("pointermove", event => this.moveTouch(event));
+    this.canvas.addEventListener("pointerup", event => this.endTouch(event));
+    this.canvas.addEventListener("pointercancel", event => this.endTouch(event, true));
+    this.canvas.addEventListener("lostpointercapture", event => this.endTouch(event, true));
+    this.canvas.addEventListener("touchstart", event => {
+      if (event.touches.length > 1 && this.touchGesture) {
+        clearTimeout(this.touchHold);
+        this.touchGesture.pinched = true;
+        this.touchGesture.held = false;
+      }
+    }, { passive: true });
+    this.canvas.addEventListener("click", event => {
+      if (this.suppressTouchClick && (event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents)) {
+        this.suppressTouchClick = false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
+    this.canvas.addEventListener("contextmenu", event => {
+      if (!event.isTrusted || event.target.closest("input, textarea, [contenteditable]")) return;
+      if (event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents ||
+          this.lastCanvasPointer === "touch") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
     this.canvas.addEventListener("contextmenu", event => {
       if (event.defaultPrevented || event.target.closest(".pmm-card")) return;
       event.preventDefault();
@@ -171,6 +215,7 @@ class MindMapView extends FileView {
     this.version++;
     this.cancelDrag?.();
     this.cancelCanvasGesture?.();
+    this.clearTouch();
     this.clearRenderers();
     this.doc = null;
     this.undoStack.length = this.redoStack.length = 0;
@@ -192,6 +237,7 @@ class MindMapView extends FileView {
     this.version++;
     this.cancelDrag?.();
     this.cancelCanvasGesture?.();
+    this.clearTouch();
     this.clearRenderers();
     if (this.drawFrame) cancelAnimationFrame(this.drawFrame);
   }
@@ -253,6 +299,154 @@ class MindMapView extends FileView {
     this.markdownView = restore(saved.view);
     this.restoreView("markdownView");
     this.revealNode(atCursor() || remap(saved.node), true);
+  }
+
+  startTouch(event) {
+    if (event.button !== 0) return;
+    this.suppressTouchClick = false;
+    const target = event.target;
+    const handle = target.closest(".pmm-table-grip, .pmm-image-handle");
+    if (handle || target.closest("input, textarea, [contenteditable]")) return;
+    if (!this.touchPoints.size && target.closest("button, a") &&
+        !target.closest(".pmm-arrow-label")) return;
+
+    this.stopCameraPan();
+    const point = { x: event.clientX, y: event.clientY };
+    this.touchPoints.set(event.pointerId, point);
+    if (this.touchPoints.size > 1) {
+      clearTimeout(this.touchHold);
+      this.suppressTouchClick = true;
+      this.touchGesture.pinched = true;
+      this.touchGesture.held = false;
+      this.dropPreview = null;
+      this.drawDrop();
+      return;
+    }
+    const card = target.closest(".pmm-card");
+    const node = [...this.cards].find(([, element]) => element === card)?.[0];
+    const onArrow = target.closest(".pmm-arrow-hit, .pmm-arrow-label");
+    const gesture = this.touchGesture = { start: point, target, dragged: false };
+    if (this.arrowOrigin || this.touchMode === "move" || target.closest(".pmm-table-wrap")) return;
+    gesture.openMenu = () => {
+      if (!target.isConnected) return;
+      const position = { clientX: point.x, clientY: point.y };
+      if (onArrow) {
+        const arrow = [...this.arrowPaths.values()].find(({ hit, label }) => onArrow === hit || onArrow === label);
+        if (arrow) this.arrowMenu(arrow.relation, position, true);
+      } else if (node) {
+        if (!this.selected.has(node)) {
+          if (this.touchMode === "select") this.selected.add(node);
+          else this.selected = new Set([node]);
+          this.updateSelection();
+        }
+        this.nodeMenu(node, position, true);
+      } else this.canvasMenu(position, true);
+    };
+    this.touchHold = setTimeout(() => {
+      gesture.held = true;
+      this.suppressTouchClick = true;
+    }, HOLD_MS);
+  }
+
+  moveTouch(event) {
+    const previous = this.touchPoints.get(event.pointerId);
+    if (!previous) return;
+    const point = { x: event.clientX, y: event.clientY };
+    this.touchPoints.set(event.pointerId, point);
+    const gesture = this.touchGesture;
+    if (gesture.held && Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) < TOUCH_SLOP) return;
+    gesture.held = false;
+    if (gesture.pinched) {
+      const other = [...this.touchPoints].find(([id]) => id !== event.pointerId)?.[1];
+      if (!other || this.touchPoints.size !== 2) return;
+      const from = Math.hypot(previous.x - other.x, previous.y - other.y);
+      const to = Math.hypot(point.x - other.x, point.y - other.y);
+      if (from > 0) this.setZoom(this.zoom * to / from,
+        { clientX: (previous.x + other.x) / 2, clientY: (previous.y + other.y) / 2 });
+    } else {
+      if (!gesture.dragged && Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) < TOUCH_SLOP) return;
+      clearTimeout(this.touchHold);
+      this.suppressTouchClick = true;
+      if (this.touchMode === "move") {
+        gesture.dragged = true;
+        this.previewDrop(event);
+        return;
+      }
+    }
+    const origin = gesture.dragged || gesture.pinched ? previous : gesture.start;
+    const ratio = gesture.pinched ? 0.5 : 1;
+    gesture.dragged = true;
+    this.cameraAnchor = null;
+    this.pan.x += (point.x - origin.x) * ratio;
+    this.pan.y += (point.y - origin.y) * ratio;
+    this.applyCamera();
+  }
+
+  endTouch(event, canceled = false) {
+    if (!this.touchPoints.delete(event.pointerId)) return;
+    if (canceled) {
+      this.touchGesture.canceled = true;
+      clearTimeout(this.touchHold);
+    }
+    if (this.touchPoints.size) return;
+    clearTimeout(this.touchHold);
+    const gesture = this.touchGesture;
+    this.touchGesture = null;
+    if (gesture.canceled || gesture.pinched || gesture.held) {
+      this.suppressTouchClick = true;
+      if (this.dropPreview) {
+        this.dropPreview = null;
+        this.drawDrop();
+      }
+      if (!gesture.canceled && !gesture.pinched && gesture.held) {
+        // Let the browser finish dispatching the touch-generated click before opening Obsidian's menu.
+        this.touchMenu = setTimeout(() => gesture.openMenu(), 0);
+      }
+      return;
+    }
+    if (this.touchMode === "move" && gesture.dragged) {
+      if (this.dropAt(event.clientX, event.clientY)) {
+        this.commitDrop(event);
+        this.resetTouchMode();
+      } else {
+        this.dropPreview = null;
+        this.drawDrop();
+      }
+      return;
+    }
+    if (gesture.dragged) return;
+    if (!gesture.target.closest(".pmm-card, .pmm-arrow-hit, .pmm-arrow-label")) {
+      const editor = this.canvas.ownerDocument.activeElement;
+      if (editor?.matches("input, textarea") && this.canvas.contains(editor)) editor.blur();
+      if (!this.touchMode) {
+        this.selected.clear();
+        this.selectedArrow = this.arrowEndpoint = null;
+        this.updateSelection();
+        this.updateArrowHighlights();
+      }
+    }
+  }
+
+  clearTouch() {
+    clearTimeout(this.touchHold);
+    clearTimeout(this.touchMenu);
+    this.touchPoints.clear();
+    this.touchGesture = null;
+    this.resetTouchMode();
+  }
+
+  setTouchMode(mode, hint) {
+    this.touchMode = mode;
+    this.touchHint.setText(hint);
+    this.touchCancel.hidden = false;
+  }
+
+  resetTouchMode() {
+    if (this.touchMode === "move") this.clearDrop();
+    this.touchMode = null;
+    this.touchHint.setText("");
+    this.touchCancel.hidden = true;
+    this.cancelDrag?.();
   }
 
   startCanvasGesture(event) {
@@ -346,9 +540,12 @@ class MindMapView extends FileView {
     }
   }
 
-  canvasMenu(event) {
+  canvasMenu(event, touch = false) {
     const menu = new Menu();
     this.addSelectionMenuItem(menu);
+    if (touch) menu.addItem(item => item.setTitle(this.touchMode === "select" ? "Finish selecting" : "Select multiple nodes")
+      .onClick(() => this.touchMode === "select" ? this.resetTouchMode() :
+        this.setTouchMode("select", "Tap nodes to select them, then hold to open actions.")));
     this.addArrowModeItems(menu);
     if (this.branchReturn) menu.addItem(item => item.setTitle("Exit branch focus").onClick(() => this.restoreView("branchReturn")));
     if (this.searchReturn) menu.addItem(item => item.setTitle("Back to previous view").onClick(() => this.restoreView("searchReturn")));
@@ -357,7 +554,12 @@ class MindMapView extends FileView {
     menu.addItem(item => item.setTitle("Zoom in").onClick(() => this.setZoom(this.zoom * 1.15, event)));
     menu.addItem(item => item.setTitle("Zoom out").onClick(() => this.setZoom(this.zoom / 1.15, event)));
     menu.addItem(item => item.setTitle("Reset zoom").onClick(() => this.setZoom(1)));
-    menu.showAtMouseEvent(event);
+    this.showMapMenu(menu, event, touch);
+  }
+
+  showMapMenu(menu, event, touch) {
+    if (touch) menu.showAtPosition({ x: event.clientX, y: event.clientY });
+    else menu.showAtMouseEvent(event);
   }
 
   addArrowModeItems(menu) {
@@ -734,6 +936,7 @@ class MindMapView extends FileView {
   render(doc, preservePosition = true) {
     this.cancelDrag?.();
     this.cancelCanvasGesture?.();
+    this.clearTouch();
     this.clearDrop();
     const oldDoc = this.doc;
     const active = this.tree.ownerDocument.activeElement;
@@ -929,10 +1132,10 @@ class MindMapView extends FileView {
         collapsed ? "Show " + count + " hidden nodes" : "Collapse branch");
       fold.classList.add(collapsed ? "pmm-fold" : "pmm-hover-fold");
       fold.setAttribute("aria-expanded", String(!collapsed));
-      if (!collapsed) {
+      if (!collapsed && !this.touchUI) {
         fold.hidden = true;
-        card.addEventListener("pointerenter", () => { fold.hidden = false; });
-        card.addEventListener("pointerleave", () => { fold.hidden = true; });
+        card.addEventListener("pointerenter", event => { if (event.pointerType !== "touch") fold.hidden = false; });
+        card.addEventListener("pointerleave", event => { if (event.pointerType !== "touch") fold.hidden = true; });
       }
     }
     if (!collapsed && !node.paragraphEnd) {
@@ -956,7 +1159,7 @@ class MindMapView extends FileView {
       images.forEach((img, index) => this.addImageResizeHandle(img, index, doc, node));
     });
     title.addEventListener("pointerdown", event => {
-      if (this.arrowOrigin === node && event.button === 0 && !event.target.closest("input, textarea, a")) {
+      if (event.pointerType !== "touch" && this.arrowOrigin === node && event.button === 0 && !event.target.closest("input, textarea, a")) {
         event.preventDefault();
         title.setPointerCapture(event.pointerId);
         const finish = next => {
@@ -972,7 +1175,7 @@ class MindMapView extends FileView {
     });
     title.addEventListener("dblclick", event => {
       if (event.target.closest("a, .pmm-image-handle")) return;
-      const caret = title.ownerDocument.caretRangeFromPoint(event.clientX, event.clientY);
+      const caret = title.ownerDocument.caretRangeFromPoint?.(event.clientX, event.clientY);
       // Plain titles share their offsets with the textarea. Markdown markup can change them.
       const offset = !node.detail.length && rendered.textContent === node.text &&
         rendered.contains(caret?.startContainer) && caret.startContainer.nodeType === Node.TEXT_NODE
@@ -989,7 +1192,8 @@ class MindMapView extends FileView {
       this.selectedArrow = null;
       this.arrowEndpoint = node.id;
       this.updateArrowHighlights();
-      if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      if (this.touchMode === "move") return;
+      if (this.touchMode === "select" || event.shiftKey || event.ctrlKey || event.metaKey) {
         if (this.selected.has(node)) this.selected.delete(node);
         else this.selected.add(node);
       } else if (this.selected.size < 2 || !this.selected.has(node)) {
@@ -998,6 +1202,12 @@ class MindMapView extends FileView {
       this.updateSelection();
       title.focus({ preventScroll: true });
     });
+    card.addEventListener("click", event => {
+      if (!this.arrowOrigin || this.touchMode !== "arrow") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.arrowOrigin !== node) void this.finishArrow(doc, this.arrowOrigin, node);
+    }, true);
     title.addEventListener("paste", event => {
       if (!event.defaultPrevented && isImagePaste(event)) this.pasteImages(event, node);
     });
@@ -1008,7 +1218,7 @@ class MindMapView extends FileView {
       this.nodeMenu(node, event);
     });
     if (!summary) {
-      title.draggable = true;
+      title.draggable = !this.touchUI;
       title.addEventListener("dragstart", event => {
         if (this.arrowOrigin || event.target !== title || !event.dataTransfer) { event.preventDefault(); return; }
         this.moving = { node, doc };
@@ -1193,7 +1403,7 @@ class MindMapView extends FileView {
 
   previewDrop(event) {
     if (!this.moving) return;
-    event.preventDefault();
+    if (event.cancelable) event.preventDefault();
     this.dropPreview = this.dropAt(event.clientX, event.clientY);
     if (event.dataTransfer) event.dataTransfer.dropEffect = this.dropPreview ? "move" : "none";
     this.drawDrop();
@@ -1331,7 +1541,11 @@ class MindMapView extends FileView {
     let finished = false;
     let pickingReference = false;
     const owner = input.ownerDocument.defaultView;
-    const release = () => owner.removeEventListener("keydown", onKey, true);
+    let editControls;
+    const release = () => {
+      owner.removeEventListener("keydown", onKey, true);
+      editControls?.remove();
+    };
     const finish = async (save, placement, restoreFocus = false) => {
       if (finished) return;
       finished = true;
@@ -1402,6 +1616,7 @@ class MindMapView extends FileView {
         return;
       }
       if (event.key !== "Enter" && event.key !== "Escape" && event.key !== "Tab") return;
+      if (event.key === "Enter" && this.touchUI && !event.ctrlKey && !event.metaKey) return;
       event.stopImmediatePropagation();
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey || event.shiftKey)) {
         event.preventDefault();
@@ -1416,6 +1631,13 @@ class MindMapView extends FileView {
     };
     owner.addEventListener("keydown", onKey, true);
     input.addEventListener("blur", () => { if (!pickingReference) void finish(true); });
+    if (this.touchUI) {
+      editControls = title.createDiv("pmm-touch-edit");
+      this.button(editControls, "Link", insertLink, "Insert note link");
+      this.button(editControls, "Cancel", () => void finish(false, undefined, true));
+      this.button(editControls, "Done", () => void finish(true, undefined, true));
+      editControls.addEventListener("pointerdown", event => event.preventDefault());
+    }
     input.addEventListener("paste", event => {
       if (!isImagePaste(event)) return;
       if (!input.value.trim()) return;
@@ -1461,8 +1683,12 @@ class MindMapView extends FileView {
     event.preventDefault();
     event.stopPropagation();
     if (this.pasting) return;
-    const data = new DataTransfer();
     const images = [...event.clipboardData.files].filter(file => file.type.startsWith("image/"));
+    if (typeof DataTransfer !== "function" || typeof ClipboardEvent !== "function") {
+      new Notice("PureMarkMap · Paste the image in Markdown, then reopen the mind map.");
+      return;
+    }
+    const data = new DataTransfer();
     for (const file of images) data.items.add(file);
     if (!images.length) return;
     this.pasting = true;
@@ -1542,13 +1768,20 @@ class MindMapView extends FileView {
     }
   }
 
-  nodeMenu(node, event) {
+  nodeMenu(node, event, touch = false) {
     const { Menu } = require("obsidian");
     const doc = this.doc;
     const menu = new Menu();
     this.addSelectionMenuItem(menu);
+    if (touch && this.touchMode !== "select") menu.addItem(item => item.setTitle("Select multiple nodes")
+      .onClick(() => this.setTouchMode("select", "Tap nodes to select them, then hold to open actions.")));
     const card = this.cards.get(node);
     menu.addItem(item => item.setTitle("Edit node").onClick(() => this.editNode(card.querySelector(".pmm-title"), node)));
+    if (touch && !this.summaryTargets.has(node)) menu.addItem(item => item.setTitle("Move node").onClick(() => {
+      this.resetTouchMode();
+      this.moving = { node, doc };
+      this.setTouchMode("move", "Drag to place this node. Pinch to adjust the view.");
+    }));
     menu.addItem(item => item.setTitle("Insert note link").onClick(() => this.editNode(card.querySelector(".pmm-title"), node, true)));
     if (!node.paragraphEnd) menu.addItem(item => item.setTitle("Add child").onClick(() => this.createChildNode(node)));
     menu.addItem(item => item.setTitle("Focus branch").onClick(() => this.focusBranch(node)));
@@ -1561,7 +1794,7 @@ class MindMapView extends FileView {
       menu.addItem(item => item.setTitle(folded ? "Expand branch" : "Collapse branch").onClick(() => this.toggleFold(node)));
     }
     menu.addSeparator();
-    menu.addItem(item => item.setTitle("Add arrow to another node").onClick(() => this.chooseArrowTarget(node)));
+    menu.addItem(item => item.setTitle("Add arrow to another node").onClick(() => this.chooseArrowTarget(node, undefined, touch)));
     if (!node.paragraphEnd) menu.addItem(item => item.setTitle("Insert table").onClick(async () => {
       const saved = await this.mutate(updated => {
         updated.addTable(this.nodeIn(updated, doc, node));
@@ -1611,7 +1844,7 @@ class MindMapView extends FileView {
     }
     if (this.selected.size < 2 && !node.paragraphEnd) menu.addItem(item => item.setTitle("Paste as child")
       .setDisabled(!branchClipboard).onClick(() => this.pasteNodes(doc, node)));
-    if (event) menu.showAtMouseEvent(event);
+    if (event) this.showMapMenu(menu, event, touch);
     else {
       const rect = card.getBoundingClientRect();
       menu.showAtPosition({ x: rect.right - 18, y: rect.bottom });
@@ -1623,8 +1856,11 @@ class MindMapView extends FileView {
       entry.source !== relation.source || entry.target !== relation.target)));
   }
 
-  chooseArrowTarget(node, replacement) {
-    this.cancelDrag?.();
+  chooseArrowTarget(node, replacement, touch = false) {
+    if (touch) {
+      this.resetTouchMode();
+      this.setTouchMode("arrow", "Tap another node to connect it.");
+    } else this.cancelDrag?.();
     this.arrowOrigin = node;
     this.arrowReplacement = replacement;
     this.canvas.classList.add("pmm-connecting");
@@ -1677,6 +1913,7 @@ class MindMapView extends FileView {
       this.arrowReplacement = null;
       this.cancelDrag = null;
       this.drawDrag = null;
+      if (this.touchMode === "arrow") this.resetTouchMode();
     };
   }
 
@@ -1704,7 +1941,7 @@ class MindMapView extends FileView {
     });
   }
 
-  arrowMenu(relation, event) {
+  arrowMenu(relation, event, touch = false) {
     const menu = new Menu();
     menu.addItem(item => item.setTitle(relation.label ? "Edit label" : "Add label")
       .onClick(() => this.editArrowLabel(relation)));
@@ -1717,11 +1954,11 @@ class MindMapView extends FileView {
         .onClick(() => {
           if (!this.cards.has(node)) this.revealNode(node);
           if (!this.cards.has(node)) return;
-          this.chooseArrowTarget(node, { endpoint, relation });
+          this.chooseArrowTarget(node, { endpoint, relation }, touch);
         }));
     }
     menu.addItem(item => item.setTitle("Remove arrow").onClick(() => this.removeArrow(relation)));
-    menu.showAtMouseEvent(event);
+    this.showMapMenu(menu, event, touch);
   }
 
   setArrowLabel(relation, value) {
@@ -1835,7 +2072,7 @@ class MindMapView extends FileView {
     const dragHandle = (cell, axis, index) => {
       const title = axis === "row" ? "Drag to move row" : "Drag to move column";
       const handle = cell.createSpan({ cls: "pmm-table-grip pmm-table-grip-" + axis,
-        attr: { draggable: "true", title, "aria-label": title } });
+        attr: { draggable: String(!this.touchUI), title, "aria-label": title } });
       setIcon(handle, axis === "row" ? "grip-vertical" : "grip-horizontal");
       handle.addEventListener("dragstart", event => {
         event.stopPropagation();
@@ -1846,13 +2083,40 @@ class MindMapView extends FileView {
         event.dataTransfer.effectAllowed = "move";
       });
       handle.addEventListener("dragend", finishTableDrag);
+      handle.addEventListener("pointerdown", event => {
+        if (event.pointerType !== "touch" || editing || tableDrag) return;
+        event.preventDefault();
+        tableDrag = { axis, index };
+        grid.classList.add("pmm-table-dragging");
+        if (event.isTrusted) handle.setPointerCapture(event.pointerId);
+        const preview = next => {
+          if (next.pointerId !== event.pointerId) return;
+          const target = handle.ownerDocument.elementFromPoint(next.clientX, next.clientY);
+          previewTableDrop(target, next);
+        };
+        const finish = next => {
+          if (next.pointerId !== event.pointerId) return;
+          handle.removeEventListener("pointermove", preview);
+          handle.removeEventListener("pointerup", finish);
+          handle.removeEventListener("pointercancel", finish);
+          handle.removeEventListener("lostpointercapture", finish);
+          if (next.type === "pointerup") {
+            preview(next);
+            void commitTableDrop();
+          } else finishTableDrag();
+        };
+        handle.addEventListener("pointermove", preview);
+        handle.addEventListener("pointerup", finish);
+        handle.addEventListener("pointercancel", finish);
+        handle.addEventListener("lostpointercapture", finish);
+      });
       handle.addEventListener("click", event => event.stopPropagation());
     };
-    const previewTableDrop = event => {
+    const previewTableDrop = (target, event) => {
       if (!tableDrag) return;
       event.stopPropagation();
       clearTableDrop();
-      const cell = event.target.closest("td, th");
+      const cell = target?.closest("td, th");
       if (!cell || cell.closest("table") !== grid) return;
       const row = cell.parentElement;
       const byRow = tableDrag.axis === "row";
@@ -1867,14 +2131,12 @@ class MindMapView extends FileView {
       const markers = byRow ? [...row.cells] : rowElements.map(element => element.cells[index]);
       for (const marker of markers) marker.classList.add(dropClass);
     };
-    grid.addEventListener("dragover", previewTableDrop);
+    grid.addEventListener("dragover", event => previewTableDrop(event.target, event));
     grid.addEventListener("dragleave", event => {
       if (!grid.contains(event.relatedTarget)) clearTableDrop();
     });
-    grid.addEventListener("drop", async event => {
+    const commitTableDrop = async () => {
       if (!tableDrag) return;
-      event.preventDefault();
-      previewTableDrop(event);
       const { axis, index } = tableDrag;
       const destination = dropTarget;
       finishTableDrag();
@@ -1897,6 +2159,12 @@ class MindMapView extends FileView {
         this.tableSorts.set(sortKey, previousSort);
         updateSort();
       }
+    };
+    grid.addEventListener("drop", event => {
+      if (!tableDrag) return;
+      event.preventDefault();
+      previewTableDrop(event.target, event);
+      void commitTableDrop();
     });
     const showTableMenu = event => {
       if (editing) return;
@@ -1981,9 +2249,15 @@ class MindMapView extends FileView {
           input.select();
         };
         cell.addEventListener("dblclick", event => { if (!event.target.closest("a")) begin(); });
+        if (this.touchUI) cell.addEventListener("click", event => {
+          if (!event.target.closest("a")) {
+            Object.assign(selected, { row: r, col: c });
+            begin();
+          }
+        });
         cell.addEventListener("pure-mark-map-edit", begin);
         if (r === 0) {
-          cell.addEventListener("click", event => {
+          if (!this.touchUI) cell.addEventListener("click", event => {
             if (event.detail === 1 && !event.target.closest("a")) changeSort(c);
           });
           sortButtons[c] = this.button(td, "↕", () => changeSort(c), "Sort by column " + (c + 1));

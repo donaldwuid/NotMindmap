@@ -59,6 +59,22 @@
 .pmm-toolbar svg { width: 15px; height: 15px; }
 .pmm-toolbar-icon { display: inline-flex; }
 .pmm-arrow-mode-button svg { width: 12px; height: 12px; }
+.pmm-touch-tools, .pmm-touch-hint:empty { display: none; }
+.pmm-touch .pmm-touch-tools { display: flex; }
+.pmm-touch .pmm-zoom-tools, .pmm-touch .pmm-view-tools { display: none; }
+.pmm-touch .pmm-toolbar { padding: 4px 6px; gap: 4px; }
+.pmm-touch .pmm-tool-group { padding-inline-start: 4px; gap: 0; }
+.pmm-touch .pmm-toolbar button { min-width: 44px; height: 44px; }
+.pmm-touch .pmm-touch-hint { font-size: var(--font-ui-small); color: var(--text-muted); }
+.pmm-touch .pmm-touch-edit { display: flex; justify-content: flex-end; gap: 6px; }
+.pmm-touch .pmm-touch-edit button { min-height: 36px; }
+.pmm-touch .pmm-card { max-width: min(550px, 82vw); user-select: none; -webkit-touch-callout: none; }
+.pmm-touch :is(input, textarea) { user-select: text; -webkit-touch-callout: default; font-size: max(16px, 1em); }
+.pmm-touch .pmm-node-actions button { min-width: 32px; height: 32px; }
+.pmm-touch .pmm-card:not(.pmm-selected) .pmm-hover-fold { visibility: hidden; }
+.pmm-touch .pmm-card.pmm-selected .pmm-image-handle { opacity: 1; width: 28px; height: 28px; }
+.pmm-touch .pmm-table-grip { opacity: 1; width: 24px; height: 24px; }
+.pmm-touch .pmm-arrow-hit { stroke-width: 24; }
 .pmm-status { color: var(--text-error); font-size: var(--font-ui-small); }
 .pmm-search-trail { color: var(--text-muted); font-size: var(--font-ui-small); }
 .pmm-reference { overflow: auto; padding: var(--size-4-3) var(--size-4-4); }

@@ -5,6 +5,7 @@ const { spawnSync } = require("node:child_process");
 const { copyFileSync, readFileSync } = require("node:fs");
 const path = require("node:path");
 const { parseArgs } = require("node:util");
+const { testTouchInput } = require("./tests/touch.cjs");
 
 const root = __dirname;
 const { values } = parseArgs({ options: {
@@ -36,7 +37,7 @@ if (values.vault || values["vault-path"] || values.install) {
       "The open Obsidian vault does not match --vault-path.");
     assert.equal(JSON.parse(readFileSync(path.join(installed, "manifest.json"), "utf8")).id, id);
   }
-  for (const file of ["main.js", "styles.css"]) {
+  for (const file of ["main.js", "styles.css", "manifest.json"]) {
     if (values.install) copyFileSync(path.join(root, file), path.join(installed, file));
     assert.ok(readFileSync(path.join(root, file)).equals(readFileSync(path.join(installed, file))),
       `Installed ${file} differs from this build. Install the current build before running UI tests.`);
@@ -47,4 +48,5 @@ if (values.vault || values["vault-path"] || values.install) {
   const output = run("obsidian", [vaultArg, "eval", `code=${script}`]);
   process.stdout.write(output);
   assert.match(output, /PUREMARKMAP_UI_PASS/, "Obsidian UI suite failed or did not complete.");
+  testTouchInput((...args) => run("obsidian", [vaultArg, ...args]));
 }

@@ -38,6 +38,20 @@
     new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ...options }));
   const clickContext = (el, x, y) => el.dispatchEvent(
     new MouseEvent("contextmenu", { button: 2, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+  const touch = (element, type, x, y, id = 1) => element.dispatchEvent(new PointerEvent(type, {
+    pointerType: "touch", pointerId: id, clientX: x, clientY: y, bubbles: true, cancelable: true,
+  }));
+  const center = element => {
+    const box = element.getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const hold = async (element, label) => {
+    const point = center(element);
+    touch(element, "pointerdown", ...point);
+    await until(() => tab.view.touchGesture?.held, "Touch did not reach the long-press threshold for " + label);
+    touch(element, "pointerup", ...point);
+    return menuItem(label);
+  };
   const menuItem = text => until(() => [...document.querySelectorAll(".menu-item")]
     .find(el => el.textContent.trim() === text), "Missing menu item " + text);
   const drag = (handle, cell, axis, edge, view) => {
@@ -58,6 +72,60 @@
   const results = [];
 
   const cases = {
+    async "Touch pan, pinch, and cancellation do not produce a long press"() {
+      const { view, read } = await open("touch camera", "# Root\n\n- Node ^node\n");
+      const canvas = view.canvas;
+      const [x, y] = center(canvas);
+      const before = { ...view.pan };
+      touch(canvas, "pointerdown", x, y);
+      touch(canvas, "pointermove", x + 40, y + 25);
+      touch(canvas, "pointerup", x + 40, y + 25);
+      check(view.pan.x === before.x + 40 && view.pan.y === before.y + 25, "Touch did not pan the canvas");
+      const zoom = view.zoom;
+      touch(canvas, "pointerdown", x, y);
+      touch(canvas, "pointerdown", x + 50, y, 2);
+      touch(canvas, "pointermove", x + 75, y, 2);
+      touch(canvas, "pointerup", x + 75, y, 2);
+      touch(canvas, "pointerup", x, y);
+      check(Math.abs(view.zoom - zoom * 1.5) < .001, "Pinch did not zoom the canvas");
+      touch(canvas, "pointerdown", x, y);
+      touch(canvas, "pointercancel", x, y);
+      await new Promise(resolve => setTimeout(resolve, 560));
+      check(!document.querySelector(".menu-item") && await read() === "# Root\n\n- Node ^node\n",
+        "A canceled touch opened a menu or changed the note");
+      (await hold(canvas, "Recenter map")).click();
+    },
+
+    async "Hold, connect, move, and multi-select nodes on touch"() {
+      const { view, read } = await open("touch branches", "# Root ^root\n\n- Start ^start\n- End ^end\n- Move ^move\n");
+      (await hold(title(view, "start"), "Add arrow to another node")).click();
+      check(!view.touchCancel.hidden && view.touchHint.textContent.includes("Tap another node"), "No arrow mode feedback");
+      view.touchCancel.click();
+      check(!view.arrowOrigin && !(await read()).includes("mindmap-arrows"), "Cancel wrote an arrow");
+      (await hold(title(view, "start"), "Add arrow to another node")).click();
+      const end = title(view, "end");
+      touch(end, "pointerdown", ...center(end));
+      touch(end, "pointerup", ...center(end));
+      end.click();
+      await view.pending;
+      check((await read()).includes("start -> end") && view.touchCancel.hidden, "Target tap did not save the weak link");
+
+      (await hold(title(view, "move"), "Move node")).click();
+      const [x, y] = center(card(view, "end"));
+      touch(view.canvas, "pointerdown", x - 45, y);
+      touch(view.canvas, "pointermove", x, y);
+      check(view.dropPreview?.placement === "child" && view.svg.querySelector(".pmm-drop-child"), "No touch drop guide");
+      touch(view.canvas, "pointerup", x, y);
+      await view.pending;
+      check((await read()).includes("- End ^end\n  - Move ^move") && view.touchCancel.hidden, "Touch drop did not save the branch");
+
+      (await hold(view.canvas, "Select multiple nodes")).click();
+      title(view, "start").click();
+      title(view, "end").click();
+      check(view.selected.size >= 2, "Touch selection did not accumulate");
+      (await hold(view.canvas, "Finish selecting")).click();
+      check(view.touchCancel.hidden && view.selected.size >= 2, "Finishing lost the touch selection");
+    },
     async "Copy and cut rich branches and paste them as children"() {
       const source = [
         "---", "mindmap-arrows:", '  - "branch -> leaf"', "---", "# Root", "",
