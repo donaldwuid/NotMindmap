@@ -620,6 +620,38 @@
       pane.detach();
     },
 
+    async "Collapse all remembers every nested branch and Expand all restores the map"() {
+      const source = [
+        "---", "mindmap-arrows:", '  - "branch -> leaf"',
+        "mindmap-summaries:", '  - "root -> summary"', "---", "# Root ^root", "",
+        "- Branch ^branch", "  - Nested", "    - Leaf ^leaf", "- Summary ^summary", "  - Detail ^detail", "",
+      ].join("\n");
+      const { view, read } = await open("fold all", source);
+      const visible = text => [...view.canvas.querySelectorAll(".pmm-title")].some(el => el.textContent === text);
+      const fold = id => card(view, id)?.querySelector(".pmm-fold");
+      const choose = async label => {
+        const rect = view.canvas.getBoundingClientRect();
+        clickContext(view.canvas, rect.x + 10, rect.y + 10);
+        (await menuItem(label)).click();
+      };
+
+      await choose("Collapse all");
+      check(fold("root")?.textContent === "3" && !visible("Branch") && !view.svg.querySelector(".pmm-arrow-hit"),
+        "Collapsing all did not hide the root's ordinary descendants and weak arrow");
+      check(visible("Summary") && view.svg.querySelector(".pmm-bracket") && fold("summary") && !visible("Detail"),
+        "Collapsing all lost the summary or left its details open");
+      fold("root").click();
+      check(fold("branch")?.textContent === "2" && !visible("Nested"), "The child branch was not folded");
+      fold("branch").click();
+      check(visible("Nested") && !visible("Leaf") && view.canvas.querySelector('[aria-label="Show 1 hidden nodes"]'),
+        "The nested node without a block ID was not folded");
+
+      (await hold(view.canvas, "Expand all")).click();
+      check(visible("Leaf") && visible("Detail") && !view.canvas.querySelector(".pmm-fold") &&
+        view.svg.querySelector(".pmm-arrow-hit"), "Expanding all did not restore all branches and the weak arrow");
+      check(await read() === source, "Bulk folding changed Markdown");
+    },
+
     async "Fold and re-expand weak arrows in both layering modes"() {
       const source = [
         "---", "mindmap-arrows:", '  - "start -> leaf"', '  - {from: branch, to: leaf, label: Follow-up}',

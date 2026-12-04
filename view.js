@@ -546,6 +546,9 @@ class MindMapView extends FileView {
     if (touch) menu.addItem(item => item.setTitle(this.touchMode === "select" ? "Finish selecting" : "Select multiple nodes")
       .onClick(() => this.touchMode === "select" ? this.resetTouchMode() :
         this.setTouchMode("select", "Tap nodes to select them, then hold to open actions.")));
+    menu.addItem(item => item.setTitle("Collapse all").onClick(() => this.setAllFolds(true)));
+    menu.addItem(item => item.setTitle("Expand all").onClick(() => this.setAllFolds(false)));
+    menu.addSeparator();
     this.addArrowModeItems(menu);
     if (this.branchReturn) menu.addItem(item => item.setTitle("Exit branch focus").onClick(() => this.restoreView("branchReturn")));
     if (this.searchReturn) menu.addItem(item => item.setTitle("Back to previous view").onClick(() => this.restoreView("searchReturn")));
@@ -1099,6 +1102,21 @@ class MindMapView extends FileView {
   hiddenCount(node) {
     return node.children.reduce((count, child) => this.summaryTargets.has(child) ? count :
       count + 1 + this.hiddenCount(child), 0);
+  }
+
+  setAllFolds(collapsed) {
+    if (!this.doc) return;
+    const keys = collapsed ? this.doc.nodes
+      .filter(node => node.children.some(child => !this.summaryTargets.has(child)))
+      .map(node => node.id ?? node.line) : [];
+    this.collapsed = new Set(keys);
+    for (const saved of [this.branchReturn, this.searchReturn]) {
+      if (saved) saved.collapsed = keys;
+    }
+    const anchor = this.branchFocus || this.doc.roots.find(node => this.cards.has(node));
+    const position = this.cards.get(anchor)?.getBoundingClientRect();
+    this.render(this.doc, false);
+    this.keepPosition(anchor, position);
   }
 
   toggleFold(node) {
