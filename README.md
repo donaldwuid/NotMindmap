@@ -2,7 +2,7 @@
 
 Edit the same Obsidian note as Markdown or as a mind map. Every edit is saved in the original Markdown file.
 
-![PureMarkMap demo with a dashed arrow, a branch summary, editable tables, LaTeX, and an image node](assets/demo.jpg)
+![The same Obsidian note side by side in Markdown and PureMarkMap, with the Open as mind map command highlighted](assets/demo.jpg)
 
 ## Features
 
