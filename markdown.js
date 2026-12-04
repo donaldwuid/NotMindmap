@@ -3,6 +3,8 @@
 const ID = /^[a-zA-Z0-9-]+$/;
 const ARROWS = "mindmap-arrows";
 const SUMMARIES = "mindmap-summaries";
+const BLOCK_ID = /(?:^|\s)\^([a-zA-Z0-9-]+)\s*$/;
+const BLOCK_START = /^(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,}|<!--|%%|\^|\$\$|(?:\*\s*){3,}$|(?:-\s*){3,}$|(?:_\s*){3,}$|\[[^\]]+\]:)/;
 
 function cells(line) {
   const parts = [];
@@ -158,10 +160,6 @@ class Document {
         const node = this.addNode(index, heading, headings.at(-1), level, !atx);
         headings.push(node);
         if (node.setext) index++;
-        // An immediately following Markdown paragraph is the heading's detail.
-        if (!this.lines[index + 1]?.trim() && index + 2 < this.lines.length) {
-          index = this.readDetail(node, index + 2) - 1;
-        }
         continue;
       }
       if (list) {
@@ -183,19 +181,32 @@ class Document {
         const owner = items.at(-1) || headings.at(-1);
         if (owner) owner.tables.push(table);
         index = table.end - 1;
+        continue;
       }
+      const parent = items.at(-1) || headings.at(-1);
+      const minimum = items.at(-1)?.contentIndent ?? 0;
+      if (width(indent) >= minimum + 4 || BLOCK_START.test(trimmed)) continue;
+      const end = this.proseEnd(index + 1, minimum);
+      const details = this.lines.slice(index + 1, end).map(text => text.trimStart());
+      const last = details.length ? details.at(-1) : trimmed;
+      const id = BLOCK_ID.exec(last);
+      if (details.length && id) details[details.length - 1] = last.slice(0, id.index);
+      const node = this.addNode(index, [line, indent, "", "", trimmed], parent, 0, false, { end, id });
+      node.detail = details;
+      if (details.length) node.detailRange = [index + 1, end];
+      index = end - 1;
     }
   }
 
-  addNode(line, match, parent, level, setext = false) {
+  addNode(line, match, parent, level, setext = false, paragraph) {
     const [, indent, marker, space, raw] = match;
-    const id = /(?:^|\s)\^([a-zA-Z0-9-]+)\s*$/.exec(raw);
-    const end = id ? id.index : raw.length;
+    const id = paragraph ? paragraph.id : BLOCK_ID.exec(raw);
+    const end = id && (!paragraph || paragraph.end === line + 1) ? id.index : raw.length;
     const title = raw.slice(0, end);
     const closing = level && !setext ? /[ \t]+#+[ \t]*$/.exec(title)?.[0] || "" : "";
     const node = {
       line, parent, children: [], tables: [], indent, marker, space,
-      heading: level > 0, level, setext, titleEnd: line + (setext ? 2 : 1),
+      heading: level > 0, level, setext, paragraphEnd: paragraph?.end, titleEnd: line + (setext ? 2 : 1),
       contentIndent: width(indent + marker + space),
       id: id?.[1], raw, text: title.slice(0, title.length - closing.length), closing, detail: [],
     };
@@ -209,21 +220,24 @@ class Document {
   }
 
   readDetail(node, start) {
+    const end = this.proseEnd(start, node.contentIndent);
+    node.detail = this.lines.slice(start, end).map(line => line.trimStart());
+    if (end > start) node.detailRange = [start, end];
+    return end === start ? node.titleEnd : end;
+  }
+
+  proseEnd(start, minimum) {
     let end = start;
-    const minimum = node.heading ? 0 : node.contentIndent;
     while (end < this.lines.length) {
       const line = this.lines[end];
       const trimmed = line.trimStart();
       const indent = line.slice(0, line.length - trimmed.length);
-      if (!trimmed || width(indent) < minimum ||
-          /^(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,}|<!--|%%|\^|\$\$|(?:\*\s*){3,}$|(?:[-_]\s*){3,}$)/.test(trimmed) ||
+      if (!trimmed || width(indent) < minimum || BLOCK_START.test(trimmed) ||
           tableAt(this.lines, end, indent) ||
           /^ {0,3}(?:=+|-+)\s*$/.test(this.lines[end + 1] || "")) break;
-      node.detail.push(trimmed);
       end++;
     }
-    if (end > start) node.detailRange = [start, end];
-    return end === start ? node.titleEnd : end;
+    return end;
   }
 
   editorText(node) {
@@ -247,10 +261,22 @@ class Document {
     if (!first.trim() || /(?:^|\s)\^[a-zA-Z0-9-]+\s*$/.test(first)) {
       throw new Error("Enter a title on the first line. Block IDs are managed separately.");
     }
+    if (node.paragraphEnd) {
+      const rows = [first, ...detail].map(line => line.trimStart());
+      const draft = new Document(rows.join(this.eol), this.parseYaml);
+      if (draft.nodes.length !== 1 || draft.nodes[0].paragraphEnd !== rows.length || draft.nodes[0].id) {
+        throw new Error("Enter a single Markdown paragraph.");
+      }
+      if (node.id) rows[rows.length - 1] += " ^" + node.id;
+      const last = node.paragraphEnd - 1;
+      this.replace(this.offsets[node.line], this.offsets[last] + this.lines[last].length,
+        rows.map(line => node.indent + line).join(this.eol));
+      return;
+    }
     const start = this.offsets[node.line] + node.indent.length + node.marker.length + node.space.length;
     if (first !== node.text) this.replace(start, start + node.text.length, first);
     if (JSON.stringify(detail) === JSON.stringify(node.detail)) return;
-    if (detail.some(line => !line.trim() || /^\s*(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,}|<!--|%%|\^|(?:\*\s*){3,}$|(?:[-_]\s*){3,}$)/.test(line))) {
+    if (detail.some(line => !line.trim() || BLOCK_START.test(line.trimStart()))) {
       throw new Error("Continuation lines support inline Markdown. Use Markdown view for paragraphs, lists, and code blocks.");
     }
     const indent = node.heading ? "" : " ".repeat(node.contentIndent);
@@ -287,7 +313,8 @@ class Document {
       return node.id;
     }
     node.id = this.newId();
-    const index = this.offsets[node.line] + this.lines[node.line].trimEnd().length;
+    const line = node.paragraphEnd ? node.paragraphEnd - 1 : node.line;
+    const index = this.offsets[line] + this.lines[line].trimEnd().length;
     if (node.closing) throw new Error("Remove the closing heading markers in Markdown first.");
     this.replace(index, index, " ^" + node.id);
     return node.id;
@@ -347,6 +374,7 @@ class Document {
   }
 
   childLine(node) {
+    if (node.paragraphEnd) throw new Error("A paragraph cannot contain child nodes. Add a sibling or use a list item for a branch.");
     const child = node.children[0];
     if (child) return child.line;
     if (node.heading) {
@@ -360,8 +388,9 @@ class Document {
     const line = this.childLine(node);
     const indent = node.heading ? "" : " ".repeat(node.contentIndent);
     const separate = node.heading && this.lines[line - 1]?.trim();
+    const beforeParagraph = node.children[0]?.paragraphEnd;
     return this.insertAt(line, (separate ? this.eol : "") +
-      indent + "- " + text + (id ? " ^" + id : "")) + (separate ? 1 : 0);
+      indent + "- " + text + (id ? " ^" + id : "") + (beforeParagraph ? this.eol : "")) + (separate ? 1 : 0);
   }
 
   addSibling(node, before, text) {
@@ -373,9 +402,11 @@ class Document {
       const suffix = this.lines[line]?.trim() ? this.eol : "";
       return this.insertAt(line, prefix + "#".repeat(node.level) + " " + text + suffix) + (prefix ? 1 : 0);
     } else {
-      const line = before ? node.line : this.listEnd(node);
-      const marker = /^\d/.test(node.marker) ? "1" + node.marker.at(-1) : node.marker;
-      return this.insertAt(line, node.indent + marker + " " + text);
+      const line = before ? node.line : this.branchEnd(node);
+      const marker = /^\d/.test(node.marker) ? "1" + node.marker.at(-1) : node.marker || "-";
+      const blank = node.paragraphEnd && !before ? this.eol : "";
+      return this.insertAt(line, blank + node.indent + marker + " " + text +
+        (node.paragraphEnd && before ? this.eol : "")) + (blank ? 1 : 0);
     }
   }
 
@@ -398,7 +429,7 @@ class Document {
       throw new Error("These nodes already have a summary.");
     }
     const target = this.newId();
-    this.addChild(commonAncestor(ordered) || ordered[0], text, target);
+    this.addChild(commonAncestor(ordered) || ordered.find(node => !node.paragraphEnd) || ordered[0], text, target);
     this.setRelations(SUMMARIES, [...this.summaries, { members, target }]);
     return target;
   }
@@ -419,8 +450,9 @@ class Document {
   }
 
   addTable(node) {
+    if (node.paragraphEnd) throw new Error("Insert a table under a heading or in a list item.");
     const indent = node.heading ? "" : " ".repeat(node.contentIndent);
-    const line = Math.max(node.detailRange?.[1] ?? node.titleEnd, ...node.tables.map(table => table.end));
+    const line = Math.max(node.paragraphEnd ?? node.detailRange?.[1] ?? node.titleEnd, ...node.tables.map(table => table.end));
     const rows = ["| Column 1 | Column 2 |", "| --- | --- |", "|  |  |"];
     const before = this.lines[line - 1]?.trim() ? this.eol : "";
     const after = this.lines[line]?.trim() ? this.eol : "";
@@ -460,7 +492,7 @@ class Document {
   }
 
   branchEnd(node) {
-    return node.heading ? this.headingEnd(node) : this.listEnd(node);
+    return node.heading ? this.headingEnd(node) : node.paragraphEnd ?? this.listEnd(node);
   }
 
   hasUnrepresentedContent(node) {
@@ -534,12 +566,15 @@ class Document {
       const root = branch.nodes[0];
       const base = width(root.indent);
       const byLine = new Map(branch.nodes.map(node => [node.line, node]));
+      const paragraphEnds = new Map(branch.nodes.filter(node => node.paragraphEnd && node.paragraphEnd > node.line + 1)
+        .map(node => [node.paragraphEnd - 1, node]));
       const pasted = new Map();
       let headingIndent = 0;
       for (const [index, text] of branch.rows.entries()) {
         const line = branch.start + index;
         const node = byLine.get(line);
         if (!node && byLine.get(line - 1)?.setext) continue;
+        if (node?.paragraphEnd && rows.at(-1)?.trim()) rows.push("");
         if (node?.heading) {
           headingIndent = node === root ? 0 : pasted.get(node.parent).indent + 2;
         }
@@ -556,9 +591,13 @@ class Document {
           const id = clipboard.cut && !this.reservedIds.has(node.id) ? node.id : this.newId();
           this.reservedIds.add(id);
           if (!ids.has(node.id)) ids.set(node.id, id);
-          if (!node.heading) value = value.replace(/\s+\^[a-zA-Z0-9-]+\s*$/, "");
-          value += " ^" + id;
+          if (!node.paragraphEnd || node.paragraphEnd === node.line + 1) {
+            if (!node.heading) value = value.replace(/\s+\^[a-zA-Z0-9-]+\s*$/, "");
+            value += " ^" + id;
+          }
         }
+        const paragraph = paragraphEnds.get(line);
+        if (paragraph?.id && ids.has(paragraph.id)) value = value.replace(BLOCK_ID, " ^" + ids.get(paragraph.id));
         if (node) {
           const entry = { row: rows.length, indent: indent - destination, parent: pasted.get(node.parent), text: node.text };
           pasted.set(node, entry);
@@ -570,7 +609,7 @@ class Document {
       rows.push("");
     }
     const line = this.childLine(target);
-    const blank = target.heading && this.lines[line - 1]?.trim();
+    const blank = this.lines[line - 1]?.trim() && (target.heading || clipboard.branches[0].nodes[0].paragraphEnd);
     const first = this.insertAt(line, (blank ? this.eol : "") + rows.join(this.eol)) + (blank ? 1 : 0);
     const draft = new Document(this.result(), this.parseYaml);
     const inserted = new Map(draft.nodes.map(node => [node.line, node]));
@@ -602,7 +641,7 @@ class Document {
         while (next < this.lines.length && !this.lines[next].trim()) next++;
         if (next === this.lines.length || width(/^[ \t]*/.exec(this.lines[next])[0]) < node.contentIndent) break;
       } else if (width(/^[ \t]*/.exec(this.lines[end])[0]) < node.contentIndent) {
-        if (!/^\s*(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,})/.test(this.lines[end]) &&
+        if (!BLOCK_START.test(this.lines[end].trimStart()) &&
             this.lines[end - 1].trim()) throw new Error("Indent the continuation lines in Markdown before moving this list item.");
         break;
       }
@@ -620,7 +659,7 @@ class Document {
     const parent = placement === "child" ? target : target.parent;
     const to = siblings(parent);
     const expected = to.filter(item => item !== node);
-    const promote = !node.heading && target.heading && placement !== "child";
+    const promote = !node.heading && !node.paragraphEnd && target.heading && placement !== "child";
     const index = placement === "child" ? (node.heading ? expected.findIndex(item => item.heading) : 0) :
       expected.indexOf(target) + (placement === "after" ? 1 : 0);
     expected.splice(index < 0 ? expected.length : index, 0, node);
@@ -630,9 +669,15 @@ class Document {
       const draft = new Document(this.result(), this.parseYaml);
       const matches = (actual, original) => actual.length === original.length && actual.every((item, i) => {
         const prior = original[i];
-        const children = prior === parent ? expected : prior.children === from ? from.filter(child => child !== node) : prior.children;
+        let children = prior === parent ? expected : prior.children === from ? from.filter(child => child !== node) : prior.children;
+        if (prior === node && promote && node.detail.length) {
+          const [text, ...detail] = node.detail;
+          children = [{ text, detail, paragraphEnd: true, heading: false, children: [] }, ...children];
+        }
         return item.heading === (prior.heading || (prior === node && promote)) &&
+          Boolean(item.paragraphEnd) === Boolean(prior.paragraphEnd) &&
           item.id === prior.id && item.text === prior.text &&
+          (!prior.paragraphEnd || item.detail.join("\n") === prior.detail.join("\n")) &&
           (prior !== node || item.line === line) && matches(item.children, children);
       });
       const roots = to === this.roots ? expected : from === this.roots ? from.filter(item => item !== node) : this.roots;
@@ -667,9 +712,9 @@ class Document {
       return this.relocate(node.line, end, destination, rows, true);
     }
     const start = node.line;
-    const end = this.listEnd(node);
+    const end = this.branchEnd(node);
     const line = placement === "child" ? this.childLine(target) : placement === "before" ? target.line :
-      target.heading ? endOfHeading(target) : this.listEnd(target);
+      target.heading ? endOfHeading(target) : this.branchEnd(target);
     const base = promote ? node.contentIndent : width(node.indent);
     const dest = target.heading ? 0 : placement === "child" ? target.contentIndent : width(target.indent);
     const moved = this.lines.slice(start + (promote ? 1 : 0), end).map(text => {
@@ -682,7 +727,10 @@ class Document {
       if (node.detail.length) moved.unshift("");
       moved.unshift("#".repeat(target.level) + " " + node.raw);
     }
-    return this.relocate(start, end, line, moved, target.heading);
+    if (line !== start && line !== end && this.lines[line]?.trim() &&
+        (node.paragraphEnd || (placement === "before" && target.paragraphEnd) ||
+          (placement === "child" && target.children[0]?.paragraphEnd))) moved.push("");
+    return this.relocate(start, end, line, moved, target.heading || !!node.paragraphEnd || !!target.paragraphEnd);
   }
 
   relocate(start, end, line, rows, separate) {
@@ -692,11 +740,19 @@ class Document {
       this.replace(this.offsets[start], this.offsets[end], rows.join(this.eol) + (hasEnding ? this.eol : ""));
       return start;
     } else {
-      this.replace(this.offsets[start], this.offsets[end], "");
+      // The blank runs on both sides meet when the branch is removed. Keep
+      // the larger gap instead of adding the two together.
+      let before = start;
+      while (before > this.close + 1 && !this.lines[before - 1].trim()) before--;
+      let removalEnd = end;
+      const limit = line > end ? line : this.lines.length;
+      while (removalEnd < limit && removalEnd - end < start - before &&
+          this.offsets[removalEnd] < this.source.length && !this.lines[removalEnd].trim()) removalEnd++;
+      this.replace(this.offsets[start], this.offsets[removalEnd], "");
       const blank = separate && this.lines[line - 1]?.trim();
       const trailing = this.offsets[line] === this.source.length && /[\r\n]$/.test(this.source);
       const inserted = this.insertAt(line, (blank ? this.eol : "") + rows.join(this.eol) + (trailing ? this.eol : ""));
-      return inserted + (blank ? 1 : 0) - (line > end ? end - start : 0);
+      return inserted + (blank ? 1 : 0) - (line > end ? removalEnd - start : 0);
     }
   }
 

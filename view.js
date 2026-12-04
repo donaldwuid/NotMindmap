@@ -935,15 +935,16 @@ class MindMapView extends FileView {
         card.addEventListener("pointerleave", () => { fold.hidden = true; });
       }
     }
-    if (!collapsed) {
+    if (!collapsed && !node.paragraphEnd) {
       this.button(actions, "+", () => this.createChildNode(node), "Add child").classList.add("pmm-selected-action");
     }
     actions.addEventListener("contextmenu", event => event.stopPropagation());
     const row = card.createDiv("pmm-node-row");
     const title = row.createDiv({
       cls: "pmm-title",
-      attr: { tabindex: "0", role: "button", title: summary ? "Double-click or F2 to edit · Tab for child" :
-        "Double-click or F2 to edit · Tab for child · Enter for next sibling · Shift+Enter for previous sibling" },
+      attr: { tabindex: "0", role: "button", title: "Double-click or F2 to edit" +
+        (node.paragraphEnd ? "" : " · Tab for child") +
+        (summary ? "" : " · Enter for next sibling · Shift+Enter for previous sibling") },
     });
     const rendered = title.createDiv("pmm-node-text");
     const formatted = [node.text, ...node.detail].join("  \n");
@@ -1170,13 +1171,13 @@ class MindMapView extends FileView {
       const b = card.getBoundingClientRect();
       const cy = (b.top + b.bottom) / 2;
       const step = 19 * this.zoom;
-      const canHaveChild = !dragged.heading || node.level < 6;
+      const canHaveChild = !node.paragraphEnd && (!dragged.heading || node.level < 6);
       // The middle of a card is a direct child target. Its upper and lower
       // edges still serve as sibling insertion points.
       if (canHaveChild && x >= b.left && x <= b.right && Math.abs(y - cy) < b.height / 4) {
         return { node, placement: "child", score: 0 };
       }
-      if (!this.summaryTargets.has(node)) {
+      if (!this.summaryTargets.has(node) && !(dragged.paragraphEnd && node.heading)) {
         const before = y < cy;
         const edge = before ? b.top : b.bottom;
         offer(node, before ? "before" : "after", Math.hypot(y - edge, gap(x, b.left, b.right) * 1.5));
@@ -1234,7 +1235,7 @@ class MindMapView extends FileView {
   handleNodeKey(event, title, node) {
     if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.key !== "Delete" && event.key !== "Enter" && event.key !== "F2" &&
-        (event.key !== "Tab" || event.shiftKey)) return;
+        (event.key !== "Tab" || event.shiftKey || node.paragraphEnd)) return;
     event.stopImmediatePropagation();
     event.preventDefault();
     if (event.key === "Delete") {
@@ -1408,7 +1409,7 @@ class MindMapView extends FileView {
         resize();
       } else {
         event.preventDefault();
-        const placement = event.key === "Tab" && !event.shiftKey ? "child" :
+        const placement = event.key === "Tab" && !event.shiftKey && !node.paragraphEnd ? "child" :
           event.key === "Enter" && !this.summaryTargets.has(node) ? "sibling" : undefined;
         void finish(event.key !== "Escape", placement, true);
       }
@@ -1549,7 +1550,7 @@ class MindMapView extends FileView {
     const card = this.cards.get(node);
     menu.addItem(item => item.setTitle("Edit node").onClick(() => this.editNode(card.querySelector(".pmm-title"), node)));
     menu.addItem(item => item.setTitle("Insert note link").onClick(() => this.editNode(card.querySelector(".pmm-title"), node, true)));
-    menu.addItem(item => item.setTitle("Add child").onClick(() => this.createChildNode(node)));
+    if (!node.paragraphEnd) menu.addItem(item => item.setTitle("Add child").onClick(() => this.createChildNode(node)));
     menu.addItem(item => item.setTitle("Focus branch").onClick(() => this.focusBranch(node)));
     if (!this.summaryTargets.has(node)) {
       menu.addItem(item => item.setTitle("Add sibling above").onClick(() => this.addSibling(node, true)));
@@ -1561,7 +1562,7 @@ class MindMapView extends FileView {
     }
     menu.addSeparator();
     menu.addItem(item => item.setTitle("Add arrow to another node").onClick(() => this.chooseArrowTarget(node)));
-    menu.addItem(item => item.setTitle("Insert table").onClick(async () => {
+    if (!node.paragraphEnd) menu.addItem(item => item.setTitle("Insert table").onClick(async () => {
       const saved = await this.mutate(updated => {
         updated.addTable(this.nodeIn(updated, doc, node));
       });
@@ -1586,7 +1587,7 @@ class MindMapView extends FileView {
           updated.setRelations(SUMMARIES, updated.summaries.filter(entry =>
             entry.source !== existing.source || entry.target !== existing.target));
         })));
-      } else if (this.selected.size < 2) {
+      } else if (this.selected.size < 2 && !node.paragraphEnd) {
         menu.addItem(item => item.setTitle("Summarize this branch").onClick(async () => {
           this.collapsed.delete(node.id || node.line);
           const added = await this.mutate(updated => updated.addSummary(this.nodeIn(updated, doc, node), "Branch summary"));
@@ -1608,7 +1609,7 @@ class MindMapView extends FileView {
       menu.addItem(item => item.setTitle(node.children.length ? "Delete node and descendants" : "Delete node")
         .onClick(() => this.deleteNodes(doc, [node])));
     }
-    if (this.selected.size < 2) menu.addItem(item => item.setTitle("Paste as child")
+    if (this.selected.size < 2 && !node.paragraphEnd) menu.addItem(item => item.setTitle("Paste as child")
       .setDisabled(!branchClipboard).onClick(() => this.pasteNodes(doc, node)));
     if (event) menu.showAtMouseEvent(event);
     else {

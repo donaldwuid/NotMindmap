@@ -5,6 +5,64 @@ const test = require("node:test");
 const { Document } = require("../markdown");
 const plain = source => new Document(source, JSON.parse);
 
+test("show ordinary paragraphs in source order and move them between list items", () => {
+  const source = "# Root\r\n\r\nIntro.\r\n\r\n- One\r\n\r\nFirst line.\r\nSecond line. ^body\r\n\r\n- Two\r\n- Three\r\n";
+  const doc = plain(source);
+  const root = doc.roots[0];
+  assert.deepEqual(root.children.map(node => node.text), ["Intro.", "One", "First line.", "Two", "Three"]);
+  const body = doc.resolve("body");
+  assert.equal(doc.editorText(body), "First line.\nSecond line.");
+  assert.equal(doc.result(), source);
+  const line = doc.move(body, root.children.at(-1), "before");
+  const edited = plain(doc.result());
+  assert.equal(edited.resolve("body").line, line);
+  assert.match(edited.source, /- Two\r\n\r\nFirst line\.\r\nSecond line\. \^body\r\n\r\n- Three/);
+  edited.rename(edited.resolve("body"), "Revised.\nStill prose.");
+  const revised = plain(edited.result());
+  assert.equal(revised.editorText(revised.resolve("body")), "Revised.\nStill prose.");
+});
+
+test("keep a paragraph distinct when adding list nodes, moving it into a list, or copying it", () => {
+  const source = "# Root\n\nIntro.\n\n- Target ^target\n  - Nested\n\nFirst line.\nSecond line. ^body\n";
+  const doc = plain(source);
+  doc.addChild(doc.roots[0], "New node");
+  const updated = plain(doc.result());
+  assert.deepEqual(updated.roots[0].children.map(node => node.text), ["New node", "Intro.", "Target", "First line."]);
+
+  const destination = updated.move(updated.resolve("body"), updated.resolve("target"));
+  const moved = plain(updated.result());
+  const original = moved.resolve("body");
+  assert.equal(original.line, destination);
+  assert.equal(original.parent, moved.resolve("target"));
+  assert.match(moved.source, /- Target \^target\n\n  First line\.\n  Second line\. \^body\n\n  - Nested/);
+
+  const clipboard = moved.copyBranches(moved.deletionPlan([original]));
+  const line = moved.pasteBranches(moved.roots[0], clipboard);
+  const pasted = plain(moved.result());
+  const copy = pasted.nodes.find(node => node.line === line);
+  assert.equal(copy.parent, pasted.roots[0]);
+  assert.notEqual(copy.id, original.id);
+  assert.equal(pasted.editorText(copy), "First line.\nSecond line.");
+  assert.equal(pasted.resolve("body").parent, pasted.resolve("target"));
+});
+
+test("repeatedly move paragraphs and list items past each other without growing blank lines", () => {
+  const source = "# Root\r\n\r\n- First ^first\r\n\r\nBody. ^body\r\n\r\n- Second ^second\r\n- Third ^third\r\n\r\n\r\n## Keep spacing\r\n";
+  const moves = [["body", "third", "before"], ["body", "second", "before"],
+    ["third", "body", "before"], ["third", "second", "after"]];
+  let text = source;
+  for (let round = 0; round < 5; round++) {
+    for (const [from, to, placement] of moves) {
+      const doc = plain(text);
+      doc.move(doc.resolve(from), doc.resolve(to), placement);
+      text = doc.result();
+      assert.doesNotMatch(text.slice(0, text.indexOf("## Keep spacing"))
+        .replace(/\r\n\r\n\r\n$/, ""), /(?:\r\n){3}/);
+      assert.ok(text.endsWith("\r\n\r\n\r\n## Keep spacing\r\n"));
+    }
+  }
+});
+
 test("keep code and display math out of the heading tree", () => {
   const source = "# Code\n\n````markdown\n- ````\n# Example\n````\n\n$$\n# Equation\n$$\n\n# Next\n";
   const doc = plain(source);
@@ -22,10 +80,10 @@ test("parse and edit Setext headings without splitting their underlines", () => 
   assert.equal(root.level, 1);
   assert.equal(details.level, 2);
   assert.equal(details.parent, root);
-  assert.deepEqual(details.detail, ["Intro."]);
+  assert.deepEqual(details.children.map(node => node.text), ["Intro."]);
   assert.equal(doc.hasUnrepresentedContent(root), false);
   assert.equal(doc.result(), source);
-  doc.rename(details, "Renamed\nIntro.");
+  doc.rename(details, "Renamed");
   doc.addTable(details);
   const updated = plain(doc.result());
   assert.equal(updated.nodes[1].text, "Renamed");
@@ -37,10 +95,10 @@ test("parse and edit Setext headings without splitting their underlines", () => 
   assert.equal(bare.result(), "Overview\n========\n\nDetails\n-------\n\nNew paragraph.\n");
 
   const moved = plain(source + "\r\n# Other\r\n\r\n## Nested\r\n");
-  moved.move(moved.nodes[0], moved.nodes[3]);
+  moved.move(moved.nodes[0], moved.nodes.find(node => node.text === "Nested"));
   const result = moved.result();
   assert.deepEqual(plain(result).nodes.map(node => [node.level, node.text]), [
-    [1, "Other"], [2, "Nested"], [3, "Overview"], [4, "Details"],
+    [1, "Other"], [2, "Nested"], [3, "Overview"], [4, "Details"], [0, "Intro."],
   ]);
   assert.match(result, /#### Details\r\n\r\nIntro\./);
 });
@@ -66,7 +124,7 @@ test("move a list branch to either side of a heading and preserve its Markdown c
       placement === "before" ? ["md", "move", "map"] : ["md", "map", "move"]);
     assert.equal(moved.line, line);
     assert.equal(moved.level, 2);
-    assert.deepEqual(moved.detail, ["Detail."]);
+    assert.deepEqual(moved.children.map(node => node.text), ["Detail.", "Nested"]);
     assert.equal(moved.tables.length, 1);
     assert.equal(updated.resolve("nested").parent, moved);
     assert.equal(updated.resolve("map").children[0].text, "Keep here");

@@ -347,6 +347,38 @@
       }
     },
 
+    async "Edit and drag a plain paragraph between list nodes without adding a list marker"() {
+      const source = "# Root ^root\n\nIntro.\n\n- First ^first\n\nMiddle **text**. ^body\n\n- Second ^second\n- Third ^third\n";
+      const { view, read } = await open("move paragraph", source);
+      await until(() => card(view, "body")?.querySelector("strong")?.textContent === "text", "Paragraph did not render");
+      check(view.doc.resolve("root").children.map(node => node.text).join("/") ===
+        "Intro./First/Middle **text**./Second/Third" && await read() === source, "Paragraph order or original Markdown changed");
+
+      const grip = title(view, "body");
+      const bounds = card(view, "third").getBoundingClientRect();
+      const dataTransfer = new DataTransfer();
+      const send = (element, type) => element.dispatchEvent(new DragEvent(type, {
+        dataTransfer, clientX: bounds.left + bounds.width / 2, clientY: bounds.top, bubbles: true, cancelable: true,
+      }));
+      send(grip, "dragstart");
+      send(view.canvas, "dragover");
+      check(view.dropPreview?.node.id === "third" && view.dropPreview.placement === "before" &&
+        view.svg.querySelector(".pmm-drop-sibling"), "Missing paragraph sibling insertion guide");
+      send(view.canvas, "drop");
+      await view.pending;
+      const moved = source.replace("Middle **text**. ^body\n\n", "")
+        .replace("- Third", "\nMiddle **text**. ^body\n\n- Third");
+      check(await read() === moved, "The paragraph did not split the list in Markdown");
+
+      key(title(view, "body"), "F2");
+      const input = title(view, "body").querySelector("textarea");
+      input.value = "Updated paragraph.\nStill plain prose.";
+      input.blur();
+      await view.pending;
+      check(await read() === moved.replace("Middle **text**.", "Updated paragraph.\nStill plain prose."),
+        "Paragraph editing lost its original form or block ID");
+    },
+
     async "Keep a node in place while editing and focus a new child"() {
       const { view, read } = await open("edit feedback", "# Root\n\n- A long title that makes the width visible ^work\n");
       const original = card(view, "work").getBoundingClientRect();
@@ -375,7 +407,8 @@
       ].join("\n");
       const { view, read } = await open("mixed Markdown", source);
       const nodes = [...view.cards.keys()].map(node => node.text);
-      check(nodes.join(",") === "Overview,Work,Child,Details,Keep", "Wrong nodes for mixed Markdown");
+      check(nodes.join(",") === "Overview,First paragraph with **bold** and $x^2$.,Second paragraph.,Work,Child,Details,Keep",
+        "Wrong nodes for mixed Markdown");
       await until(() => view.tree.querySelector("strong")?.textContent === "bold", "Inline Markdown did not render");
       check(view.tree.querySelector("tbody td")?.textContent.includes("Alpha") && await read() === source,
         "Table did not render or opening the map rewrote the note");
