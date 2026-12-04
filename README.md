@@ -2,17 +2,18 @@
 
 > NotMindmap is not mindmap but markdown!
 
-Edit the same Obsidian note as Markdown or as a mind map on desktop and mobile. Every edit is saved in the original Markdown file.
+Edit your Obsidian notes as mind maps on desktop and mobile. Switch between Markdown and the map as you work. Both views save every edit to the same Markdown file.
 
 ![The same Obsidian note shown side by side as Markdown and as a NotMindmap mind map](assets/demo.png)
 
 ## Features
 
-- Build, rearrange, and fold branches. Undo and redo edits as you organize the map.
-- Focus on one branch or search the whole map, including folded nodes.
-- Connect ideas with labeled arrows and summarize a branch or a selection of nodes.
-- Edit and sort tables directly in the map. Save the sorted order to Markdown whenever you want.
-- Use Markdown formatting and LaTeX in nodes. Paste and resize images in the map.
+- **Desktop and mobile.** Build and rearrange branches with keyboard shortcuts and drag-and-drop on desktop. On mobile, pan and zoom with touch gestures and open editing actions with a long press.
+- **Editable tables.** Edit cells in the map and drag rows or columns to reorder them. Preview a sort in the map and save the sorted order to Markdown when you want.
+- **Summaries.** Add an editable summary to a branch or a selection of nodes. A branch summary stays visible when the branch is folded.
+- **Labeled cross-links.** Draw arrows between related nodes while keeping each node in its place in the outline.
+- **Tools for larger maps.** Fold branches, focus on a single branch, or search across the map, including folded nodes. Undo and redo edits as you organize.
+- **Rich node content.** Use Markdown formatting and LaTeX, and paste and resize images in the map.
 
 ## Installation
 
@@ -30,4 +31,6 @@ See [development and testing](tests/README.md) to build NotMindmap from a checko
 
 ## Why I built it
 
-AI can draft much of a document. I still want to stay in the loop when deciding how my ideas and experience fit together. Moving, grouping, and summarizing nodes by hand helps me understand the material and remember how I organized it. When AI restructures a note in one pass, I can lose the landmarks I use to find my way back. This is how I like to work with NotMindmap. Use it however it fits your workflow.
+AI can help draft a document. I still want to decide how the ideas fit together. Moving, grouping, and summarizing nodes by hand helps me understand the material and remember how I organized it.
+
+I use NotMindmap regularly to organize my own project notes and ideas. That everyday use drives what I keep refining, from the feel of dragging a branch to how easily I can pick up where I left off after switching views.
