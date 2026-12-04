@@ -1,0 +1,83 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { Document } = require("../markdown");
+const plain = source => new Document(source, JSON.parse);
+
+test("keep code and display math out of the heading tree", () => {
+  const source = "# Code\n\n````markdown\n- ````\n# Example\n````\n\n$$\n# Equation\n$$\n\n# Next\n";
+  const doc = plain(source);
+  assert.deepEqual(doc.nodes.map(node => node.text), ["Code", "Next"]);
+  assert.equal(doc.result(), source);
+  assert.equal(doc.hasUnrepresentedContent(doc.nodes[0]), true);
+  doc.deleteBranch(doc.nodes[0]);
+  assert.equal(doc.result(), "# Next\n");
+});
+
+test("parse and edit Setext headings without splitting their underlines", () => {
+  const source = "Overview\r\n========\r\n\r\nDetails\r\n-------\r\n\r\nIntro.\r\n";
+  const doc = plain(source);
+  const [root, details] = doc.nodes;
+  assert.equal(root.level, 1);
+  assert.equal(details.level, 2);
+  assert.equal(details.parent, root);
+  assert.deepEqual(details.detail, ["Intro."]);
+  assert.equal(doc.hasUnrepresentedContent(root), false);
+  assert.equal(doc.result(), source);
+  doc.rename(details, "Renamed\nIntro.");
+  doc.addTable(details);
+  const updated = plain(doc.result());
+  assert.equal(updated.nodes[1].text, "Renamed");
+  assert.equal(updated.lines[updated.nodes[1].line + 1], "-------");
+  assert.equal(updated.nodes[1].tables.length, 1);
+
+  const bare = plain("Overview\n========\n\nDetails\n-------\n");
+  bare.rename(bare.nodes[1], "Details\nNew paragraph.");
+  assert.equal(bare.result(), "Overview\n========\n\nDetails\n-------\n\nNew paragraph.\n");
+
+  const moved = plain(source + "\r\n# Other\r\n\r\n## Nested\r\n");
+  moved.move(moved.nodes[0], moved.nodes[3]);
+  const result = moved.result();
+  assert.deepEqual(plain(result).nodes.map(node => [node.level, node.text]), [
+    [1, "Other"], [2, "Nested"], [3, "Overview"], [4, "Details"],
+  ]);
+  assert.match(result, /#### Details\r\n\r\nIntro\./);
+});
+
+test("move an ID-free branch with its descendants and retain CRLF", () => {
+  const doc = plain("# Root\r\n\r\n- Alpha\r\n  - Nested\r\n- Beta\r\n- Gamma\r\n");
+  const node = name => doc.nodes.find(item => item.text === name);
+  const destination = doc.move(node("Alpha"), node("Gamma"), "after");
+  const result = doc.result();
+  assert.equal(result, "# Root\r\n\r\n- Beta\r\n- Gamma\r\n- Alpha\r\n  - Nested\r\n");
+  assert.equal(plain(result).nodes.find(item => item.line === destination).text, "Alpha");
+});
+
+test("nest a heading after the target's direct list items", () => {
+  const doc = plain("# Target\n\n- Keep here\n\n# Move\n\n- Move too\n");
+  const [target, , branch] = doc.nodes;
+  const line = doc.move(branch, target);
+  const result = doc.result();
+  assert.equal(result, "# Target\n\n- Keep here\n\n## Move\n\n- Move too\n");
+  const [root] = plain(result).roots;
+  assert.deepEqual(root.children.map(node => node.text), ["Keep here", "Move"]);
+  assert.equal(root.children[1].line, line);
+  assert.equal(root.children[1].children[0].text, "Move too");
+});
+
+test("reorder data rows without changing the header, alignment, or cell spelling", () => {
+  const original = "# Root\n\n- Table\n\n  | A | B |\n  | :--- | ---: |\n  | first  | x\\|y |\n  | second | z |\n\n- Next\n";
+  const doc = plain(original);
+  doc.reorderTableRows(doc.nodes[1].tables[0], [2, 1]);
+  assert.equal(doc.result(), original.replace("  | first  | x\\|y |\n  | second | z |",
+    "  | second | z |\n  | first  | x\\|y |"));
+});
+
+test("enumerate image embeds in source order and resize only the chosen image", () => {
+  const doc = plain("# Root\n\n- Show `![[example.png]]` and ![[first.png|80x40]]\n  ![Second|120](second.png)\n");
+  const node = doc.nodes[1];
+  assert.deepEqual(doc.imageEmbeds(node).map(embed => embed.label), ["first.png|80x40", "Second|120"]);
+  doc.resizeImage(node, 1, 160);
+  assert.equal(doc.result(), "# Root\n\n- Show `![[example.png]]` and ![[first.png|80x40]]\n  ![Second|160](second.png)\n");
+});

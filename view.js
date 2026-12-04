@@ -1,10 +1,16 @@
 "use strict";
 
-const { FileView, Notice, Plugin, MarkdownRenderer, Component, parseYaml } = require("obsidian");
+const { FileView, ItemView, Notice, Plugin, MarkdownRenderer, Component, Modal, SuggestModal, Menu, parseLinktext, parseYaml, resolveSubpath, setIcon } = require("obsidian");
 const { Document, ARROWS, SUMMARIES, cellText, commonAncestor } = require("./markdown");
 
 const VIEW = "pure-mark-map";
+const REFERENCE_VIEW = "pure-mark-map-reference";
 const SVG = "http://www.w3.org/2000/svg";
+const ARROW_MODES = {
+  bottom: "Bottom",
+  top: "Top",
+};
+const markdownReturn = new WeakMap();
 let nextView = 0;
 
 class MindMapView extends FileView {
@@ -16,8 +22,7 @@ class MindMapView extends FileView {
     this.selected = new Set();
     this.tableSorts = new Map();
     this.cards = new Map();
-    this.foldAnchors = new Map();
-    this.showArrows = true;
+    this.arrowMode = "bottom";
     this.arrowPaths = new Map();
     this.groups = [];
     this.version = 0;
@@ -26,6 +31,8 @@ class MindMapView extends FileView {
     this.zoom = 1;
     this.pan = { x: 0, y: 0 };
     this.pending = Promise.resolve();
+    this.undoStack = [];
+    this.redoStack = [];
   }
 
   getViewType() { return VIEW; }
@@ -36,13 +43,39 @@ class MindMapView extends FileView {
   async onOpen() {
     this.contentEl.addClass("pmm");
     this.toolbar = this.contentEl.createDiv("pmm-toolbar");
-    const editing = this.toolbar.createDiv("pmm-tool-group");
-    this.button(editing, "Markdown", () => this.openMarkdown());
-    this.status = this.toolbar.createSpan("pmm-status");
-    const zoom = this.toolbar.createDiv("pmm-tool-group pmm-zoom-tools");
+    const markdown = this.button(this.toolbar, "Markdown", () => this.openMarkdown(), "Back to Markdown");
+    markdown.classList.add("pmm-markdown-button");
+    setIcon(markdown.createSpan("pmm-toolbar-icon"), "file-text");
+    markdown.prepend(markdown.lastElementChild);
+
+    const editing = this.toolbar.createDiv({ cls: "pmm-tool-group", attr: { role: "group", "aria-label": "Edit history" } });
+    this.undoButton = this.toolbarIcon(editing, "undo-2", "Undo", () => this.stepHistory(false));
+    this.redoButton = this.toolbarIcon(editing, "redo-2", "Redo", () => this.stepHistory(true));
+    this.updateHistoryButtons();
+
+    const navigation = this.toolbar.createDiv({ cls: "pmm-tool-group", attr: { role: "group", "aria-label": "Navigation" } });
+    this.toolbarIcon(navigation, "search", "Find nodes", () => this.findNode());
+    this.backButton = this.toolbarIcon(navigation, "arrow-left", "Back to previous view", () => this.restoreView("searchReturn"));
+    this.backButton.hidden = true;
+    this.exitFocusButton = this.button(navigation, "Exit branch focus", () => this.restoreView("branchReturn"));
+    this.exitFocusButton.hidden = true;
+    const zoom = this.toolbar.createDiv({ cls: "pmm-tool-group", attr: { role: "group", "aria-label": "Canvas" } });
+    this.toolbarIcon(zoom, "locate-fixed", "Recenter map", () => this.recenter());
     this.button(zoom, "−", () => this.setZoom(this.zoom / 1.15), "Zoom out");
     this.zoomButton = this.button(zoom, "100%", () => this.setZoom(1), "Reset zoom");
     this.button(zoom, "+", () => this.setZoom(this.zoom * 1.15), "Zoom in");
+    const view = this.toolbar.createDiv({ cls: "pmm-tool-group pmm-view-tools", attr: { role: "group", "aria-label": "View state" } });
+    this.arrowModeButton = this.button(view, "", () => {
+      const menu = new Menu();
+      this.addArrowModeItems(menu);
+      const rect = this.arrowModeButton.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom });
+    }, "Arrow display mode");
+    this.arrowModeButton.classList.add("pmm-arrow-mode-button");
+    this.arrowModeButton.setAttribute("aria-haspopup", "menu");
+    this.updateArrowModeButton();
+    this.status = this.toolbar.createSpan("pmm-status");
+    this.status.setAttribute("role", "status");
     this.canvas = this.contentEl.createDiv("pmm-canvas");
     this.canvas.addEventListener("pointerdown", event => this.startCanvasGesture(event));
     this.canvas.addEventListener("contextmenu", event => {
@@ -65,7 +98,18 @@ class MindMapView extends FileView {
     this.svg.classList.add("pmm-lines");
     this.stage.append(this.svg);
     this.tree = this.stage.createDiv("pmm-tree");
+    this.arrowOverlay = document.createElementNS(SVG, "svg");
+    this.arrowOverlay.classList.add("pmm-lines", "pmm-arrow-overlay");
+    this.stage.append(this.arrowOverlay);
+    this.arrowLabels = this.stage.createDiv("pmm-arrow-labels");
     this.registerDomEvent(this.tree.ownerDocument.defaultView, "keydown", event => {
+      if (event.target.closest?.(".pmm") === this.contentEl && !event.target.closest("input, textarea, [contenteditable]") &&
+          (event.ctrlKey || event.metaKey) && !event.altKey && ["z", "y"].includes(event.key.toLowerCase())) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) void this.stepHistory(event.shiftKey || event.key.toLowerCase() === "y");
+        return;
+      }
       if (event.key === "Enter" && event.target.matches?.(".pmm-cell") && this.tree.contains(event.target)) {
         event.stopImmediatePropagation();
         event.preventDefault();
@@ -100,11 +144,18 @@ class MindMapView extends FileView {
     this.cancelCanvasGesture?.();
     this.clearRenderers();
     this.doc = null;
+    this.undoStack.length = this.redoStack.length = 0;
+    this.updateHistoryButtons();
+    this.branchFocus = this.branchReturn = this.searchReturn = this.cameraAnchor = null;
+    this.backButton.hidden = this.exitFocusButton.hidden = true;
     this.selectedArrow = null;
+    this.arrowEndpoint = null;
     this.hoveredArrow = null;
     this.arrowPaths.clear();
     this.tree?.empty();
     this.svg?.replaceChildren();
+    this.arrowOverlay?.replaceChildren();
+    this.arrowLabels?.empty();
   }
 
   async onClose() {
@@ -121,14 +172,71 @@ class MindMapView extends FileView {
   }
 
   async openMarkdown() {
+    const file = this.file;
+    const active = this.tree.ownerDocument.activeElement;
+    if (this.tree.contains(active) && active.matches("input, textarea")) active.blur();
     await this.pending;
-    if (this.file) await this.leaf.setViewState({ type: "markdown", state: { file: this.file.path }, active: true });
+    if (!file || this.file !== file || !this.doc) return;
+    const node = this.resolveNode(this.historyFocus(this.doc)) || this.branchFocus;
+    const line = node?.line;
+    const saved = {
+      file, view: this.captureView(), node: node && (node.id ?? node.line),
+      nodes: this.doc.nodes, branchReturn: this.branchReturn, line,
+    };
+    markdownReturn.set(this.leaf, saved);
+    await this.leaf.setViewState({ type: "markdown", state: { file: file.path, mode: "source" }, active: true });
+    const editor = this.leaf.view.editor;
+    if (editor && Number.isInteger(line)) {
+      const position = { line: Math.min(line, editor.lastLine()), ch: 0 };
+      editor.setCursor(position);
+      editor.scrollIntoView({ from: position, to: position }, true);
+      editor.focus();
+      saved.line = position.line;
+    } else {
+      saved.line = editor?.getCursor().line;
+    }
+  }
+
+  returnFromMarkdown(saved, line) {
+    if (!this.doc) return;
+    const atCursor = () => this.doc.nodes.findLast(node => node.line <= line);
+    if (!saved) {
+      const node = atCursor();
+      if (node) this.revealNode(node);
+      return;
+    }
+    const remap = key => {
+      if (typeof key === "string" || saved.view.source === this.doc.source) return this.resolveNode(key);
+      const original = saved.nodes.find(node => node.line === key);
+      if (!original) return;
+      const candidates = this.doc.nodes.filter(node => node.heading === original.heading && node.text === original.text);
+      if (candidates.length === 1) return candidates[0];
+    };
+    const restore = snapshot => snapshot && ({
+      ...snapshot, source: this.doc.source, branch: remap(snapshot.branch)?.line,
+      selected: snapshot.selected.map(key => remap(key)?.line).filter(Number.isInteger),
+      collapsed: snapshot.collapsed.map(key => {
+        const node = remap(key);
+        return node && (node.id ?? node.line);
+      }).filter(key => key !== undefined),
+    });
+    this.branchReturn = restore(saved.branchReturn);
+    this.markdownView = restore(saved.view);
+    this.restoreView("markdownView");
+    const prior = remap(saved.node);
+    const cursorNode = atCursor();
+    const node = cursorNode || prior;
+    if (node) {
+      if ((node === prior || (!prior && line === saved.line)) && this.cards.has(node)) this.focusNode(node);
+      else this.revealNode(node);
+    }
   }
 
   startCanvasGesture(event) {
-    const onArrow = event.target.closest(".pmm-arrow-hit");
-    if (event.button === 0 && !onArrow && this.selectedArrow) {
+    const onArrow = event.target.closest(".pmm-arrow-hit, .pmm-arrow-label");
+    if (event.button === 0 && !onArrow && (this.selectedArrow || this.arrowEndpoint)) {
       this.selectedArrow = null;
+      this.arrowEndpoint = null;
       this.svg.querySelector(".pmm-arrow-hit:focus")?.blur();
       this.updateArrowHighlights();
     }
@@ -146,6 +254,7 @@ class MindMapView extends FileView {
       if (next.pointerId !== event.pointerId) return;
       if (Math.hypot(next.clientX - origin.x, next.clientY - origin.y) > 3) dragged = true;
       if (pan) {
+        this.cameraAnchor = null;
         const dx = next.clientX - origin.x;
         const dy = next.clientY - origin.y;
         this.panDragged = dragged;
@@ -201,6 +310,7 @@ class MindMapView extends FileView {
   onCanvasWheel(event) {
     if (!event.ctrlKey && event.target.closest("textarea")) return;
     event.preventDefault();
+    this.cameraAnchor = null;
     const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.canvas.clientHeight : 1;
     if (event.ctrlKey) this.setZoom(this.zoom * Math.exp(-event.deltaY * scale / 420), event);
     else {
@@ -211,23 +321,46 @@ class MindMapView extends FileView {
   }
 
   canvasMenu(event) {
-    const { Menu } = require("obsidian");
     const menu = new Menu();
     this.addSelectionMenuItem(menu);
-    menu.addItem(item => item.setTitle("Recenter map").onClick(() => this.recenter()));
-    menu.addItem(item => item.setTitle(this.showArrows ? "Hide arrows" : "Show arrows").onClick(() => {
-      this.showArrows = !this.showArrows;
-      this.requestDraw();
-    }));
+    this.addArrowModeItems(menu);
+    if (this.branchReturn) menu.addItem(item => item.setTitle("Exit branch focus").onClick(() => this.restoreView("branchReturn")));
+    if (this.searchReturn) menu.addItem(item => item.setTitle("Back to previous view").onClick(() => this.restoreView("searchReturn")));
     menu.addSeparator();
+    menu.addItem(item => item.setTitle("Recenter map").onClick(() => this.recenter()));
     menu.addItem(item => item.setTitle("Zoom in").onClick(() => this.setZoom(this.zoom * 1.15, event)));
     menu.addItem(item => item.setTitle("Zoom out").onClick(() => this.setZoom(this.zoom / 1.15, event)));
     menu.addItem(item => item.setTitle("Reset zoom").onClick(() => this.setZoom(1)));
     menu.showAtMouseEvent(event);
   }
 
+  addArrowModeItems(menu) {
+    for (const [mode, label] of Object.entries(ARROW_MODES)) {
+      menu.addItem(item => item.setTitle("Arrows: " + label).setChecked(this.arrowMode === mode).onClick(() => {
+        this.arrowMode = mode;
+        this.updateArrowModeButton();
+        this.draw();
+      }));
+    }
+  }
+
+  updateArrowModeButton() {
+    const text = "Arrows: " + ARROW_MODES[this.arrowMode];
+    this.arrowModeButton.setText(text);
+    this.arrowModeButton.setAttribute("aria-label", text);
+    setIcon(this.arrowModeButton.createSpan("pmm-toolbar-icon"), "chevron-down");
+  }
+
+  toolbarIcon(parent, icon, label, action) {
+    const button = this.button(parent, "", action, label);
+    button.classList.add("pmm-icon-button");
+    setIcon(button, icon);
+    return button;
+  }
+
   recenter() {
-    const root = this.doc?.roots.map(node => this.cards.get(node)).find(Boolean);
+    this.cameraAnchor = null;
+    const root = this.cards.get(this.branchFocus) || this.doc?.roots.map(node => this.cards.get(node)).find(Boolean);
     if (!root) return;
     const box = this.box(root);
     const all = [...this.cards.values()].map(card => this.box(card));
@@ -286,22 +419,84 @@ class MindMapView extends FileView {
     }
   }
 
-  mutate(apply) {
+  updateHistoryButtons() {
+    this.undoButton.disabled = !this.undoStack.length;
+    this.redoButton.disabled = !this.redoStack.length;
+  }
+
+  historyFocus(doc) {
+    const active = this.tree.ownerDocument.activeElement;
+    const node = [...this.cards].find(([, card]) => card.contains(active))?.[0] || [...this.selected][0];
+    return node && doc === this.doc ? node.id ?? node.line : undefined;
+  }
+
+  recordHistory(before, after, beforeFocus, afterFocus) {
+    if (before === after) return;
+    if (this.undoStack.at(-1)?.after !== before) this.undoStack.length = 0;
+    this.undoStack.push({ before, after, beforeFocus, afterFocus });
+    if (this.undoStack.length > 50) this.undoStack.shift();
+    this.redoStack.length = 0;
+    this.updateHistoryButtons();
+  }
+
+  stepHistory(redo) {
     const file = this.file;
+    const version = this.version;
+    const from = redo ? this.redoStack : this.undoStack;
+    const to = redo ? this.undoStack : this.redoStack;
+    this.pending = this.pending.then(async () => {
+      if (!file || this.file !== file || this.version !== version || !from.length) return;
+      const entry = from.at(-1);
+      const expected = redo ? entry.before : entry.after;
+      const source = redo ? entry.after : entry.before;
+      let conflict = false;
+      await this.app.vault.process(file, current => {
+        if (current === expected) return source;
+        conflict = true;
+        return current;
+      });
+      if (this.file !== file || this.version !== version) return;
+      if (conflict) {
+        this.undoStack.length = this.redoStack.length = 0;
+        new Notice("PureMarkMap · The note changed outside the mind map. Editing history was cleared.");
+      } else {
+        to.push(from.pop());
+      }
+      this.updateHistoryButtons();
+      await this.reload(file);
+      if (!conflict && this.doc?.source === source) this.revealNode(this.resolveNode(redo ? entry.afterFocus : entry.beforeFocus));
+    }).catch(error => this.showError(error));
+    return this.pending;
+  }
+
+  mutate(apply, anchor) {
+    const file = this.file;
+    const version = this.version;
     const next = this.pending.then(async () => {
-      if (!file || file !== this.file) throw new Error("The active note has changed.");
+      if (!file || file !== this.file || version !== this.version) throw new Error("The active note has changed.");
+      const displayed = this.doc;
+      const beforeFocus = this.historyFocus(displayed);
+      const position = anchor && this.cards.get(anchor)?.getBoundingClientRect();
+      let before;
       let focus;
       let written;
       await this.app.vault.process(file, current => {
+        before = current;
         const updated = new Document(current, parseYaml);
         focus = apply(updated);
         written = updated.result();
         return written;
       });
+      if (file !== this.file || version !== this.version) return false;
+      const originalFocus = before === displayed?.source ? anchor?.id ?? anchor?.line ?? beforeFocus : undefined;
+      const afterFocus = typeof originalFocus === "number" && before !== written && focus === undefined ?
+        undefined : focus ?? originalFocus;
+      this.recordHistory(before, written, originalFocus, afterFocus);
       await this.reload(file);
       const focused = typeof focus === "string" ? this.doc?.resolve(focus) :
         Number.isInteger(focus) && this.doc?.source === written ? this.doc.nodes.find(node => node.line === focus) : undefined;
-      if (focused) this.cards.get(focused)?.querySelector(".pmm-title")?.focus();
+      if (focused) this.cards.get(focused)?.querySelector(".pmm-title")?.focus({ preventScroll: true });
+      if (position && focused) this.keepPosition(focused, position);
       return focused || true;
     }).catch(error => {
       this.showError(error);
@@ -309,6 +504,109 @@ class MindMapView extends FileView {
     });
     this.pending = next;
     return next;
+  }
+
+  resolveNode(key) {
+    return typeof key === "string" ? this.doc?.resolve(key) : this.doc?.nodes.find(node => node.line === key);
+  }
+
+  captureView() {
+    return { source: this.doc.source, pan: { ...this.pan }, zoom: this.zoom,
+      collapsed: [...this.collapsed], branch: this.branchFocus?.id ?? this.branchFocus?.line,
+      selected: [...this.selected].map(node => node.id ?? node.line) };
+  }
+
+  restoreView(slot) {
+    const saved = this[slot];
+    if (!saved || !this.doc) return;
+    this[slot] = null;
+    if (slot === "branchReturn") this.searchReturn = null;
+    this.cameraAnchor = null;
+    const valid = key => typeof key === "string" || saved.source === this.doc.source;
+    this.collapsed = new Set(saved.collapsed.filter(valid));
+    this.branchFocus = valid(saved.branch) ? this.resolveNode(saved.branch) : null;
+    this.selected = new Set(saved.selected.filter(valid).map(key => this.resolveNode(key)).filter(Boolean));
+    this.zoom = saved.zoom;
+    this.pan = saved.pan;
+    this.zoomButton.setText(Math.round(this.zoom * 100) + "%");
+    this.backButton.hidden = !this.searchReturn;
+    this.render(this.doc, false);
+  }
+
+  focusBranch(node) {
+    if (!this.doc || !this.cards.has(node)) return;
+    this.branchReturn ??= this.searchReturn || this.captureView();
+    this.searchReturn = null;
+    this.backButton.hidden = true;
+    this.branchFocus = node;
+    this.cameraAnchor = null;
+    this.collapsed.delete(node.id ?? node.line);
+    this.render(this.doc, false);
+    this.recenter();
+    this.focusNode(node);
+  }
+
+  findNode() {
+    if (!this.doc) return;
+    const view = this;
+    const doc = this.doc;
+    const searchText = new Map(doc.nodes.map(node => [node, [
+      doc.editorText(node), ...node.tables.flatMap(table => table.rows.flat())
+    ].join(" ").toLocaleLowerCase()]));
+    const picker = new class extends SuggestModal {
+      getSuggestions(query) {
+        const words = query.toLocaleLowerCase().trim().split(/\s+/);
+        return doc.nodes.filter(node => words.every(word => searchText.get(node).includes(word))).slice(0, 100);
+      }
+      renderSuggestion(node, el) {
+        el.createDiv({ text: node.text || "Empty node" });
+        const trail = [];
+        for (let item = node.parent; item; item = item.parent) trail.unshift(item.text);
+        if (trail.length) el.createDiv({ cls: "pmm-search-trail", text: trail.join(" / ") });
+      }
+      onChooseSuggestion(node) {
+        if (doc !== view.doc) return;
+        view.searchReturn ??= view.captureView();
+        view.backButton.hidden = false;
+        view.revealNode(node);
+      }
+    }(this.app);
+    picker.setPlaceholder("Search nodes and tables");
+    picker.open();
+  }
+
+  revealNode(node) {
+    if (!node) return;
+    this.cameraAnchor = null;
+    if (!this.cards.has(node)) {
+      const visited = new Set();
+      for (let item = node; item && !visited.has(item);) {
+        visited.add(item);
+        this.collapsed.delete(item.id ?? item.line);
+        const summary = this.doc.summaries.find(entry => entry.target === item.id && item.id);
+        item = summary ? (summary.members ?
+          commonAncestor(summary.members.map(id => this.doc.resolve(id)).filter(Boolean)) : this.doc.resolve(summary.source)) : item.parent;
+      }
+      this.render(this.doc, false);
+      if (!this.cards.has(node) && this.branchFocus) {
+        this.branchFocus = null;
+        this.render(this.doc, false);
+      }
+    }
+    const card = this.cards.get(node);
+    if (!card) return;
+    const box = this.box(card);
+    this.pan = { x: this.canvas.clientWidth / 2 - box.x * this.zoom,
+      y: this.canvas.clientHeight / 2 - box.y * this.zoom };
+    this.applyCamera();
+    this.focusNode(node);
+  }
+
+  keepPosition(node, rect) {
+    if (!rect || !this.cards.has(node)) return;
+    const canvas = this.canvas.getBoundingClientRect();
+    this.cameraAnchor = { node, x: rect.left - canvas.left, y: rect.top - canvas.top };
+    this.applyCamera();
   }
 
   nodeIn(updated, displayed, node) {
@@ -331,13 +629,16 @@ class MindMapView extends FileView {
     return button;
   }
 
-  render(doc) {
+  render(doc, preservePosition = true) {
     this.cancelDrag?.();
     this.cancelCanvasGesture?.();
     this.clearDrop();
     const oldDoc = this.doc;
     const active = this.tree.ownerDocument.activeElement;
-    const focused = [...this.cards].find(([, card]) => card.querySelector(".pmm-title") === active)?.[0];
+    const focused = [...this.cards].find(([, card]) => card.contains(active))?.[0];
+    const anchor = focused || [...this.selected][0] || this.branchFocus || oldDoc?.roots[0];
+    const position = preservePosition && this.cards.get(anchor)?.getBoundingClientRect();
+    this.cameraAnchor = null;
     const follow = node => {
       if (doc === oldDoc) return node;
       if (node.id) return doc.resolve(node.id);
@@ -346,11 +647,18 @@ class MindMapView extends FileView {
       return candidates.length === 1 ? candidates[0] : candidates.find(candidate => candidate.line === node.line);
     };
     this.selected = new Set([...this.selected].map(follow).filter(Boolean));
+    if (this.branchFocus) this.branchFocus = follow(this.branchFocus);
+    if (oldDoc && oldDoc !== doc) {
+      this.collapsed = new Set([...this.collapsed].map(key => {
+        const previous = typeof key === "string" ? oldDoc.resolve(key) : oldDoc.nodes.find(node => node.line === key);
+        const next = previous && follow(previous);
+        return next && (next.id ?? next.line);
+      }).filter(key => key !== undefined));
+    }
     this.clearRenderers();
     this.renderers = this.addChild(new Component());
     this.doc = doc;
     this.cards.clear();
-    this.foldAnchors.clear();
     this.groups = [];
     this.tree.empty();
     this.count = 0;
@@ -378,17 +686,26 @@ class MindMapView extends FileView {
     this.status.setText(doc.frontmatterError?.message ||
       (broken + ignored ? (broken + ignored) + " relations refer to missing or invalid nodes." : ""));
     if (doc.roots.length === 0) this.tree.createDiv({ cls: "pmm-empty", text: "Add a heading or list item in Markdown." });
-    for (const root of doc.roots) {
-      if (!summaryTargets.has(root)) this.renderBranch(this.tree, root);
+    for (const root of this.branchFocus ? [this.branchFocus] : doc.roots) {
+      if (summaryTargets.has(root)) {
+        if (!this.branchFocus) continue;
+        const group = [...summaryByNode.values()].flat().find(entry => entry.target === root);
+        this.renderSummary(this.tree, group, null);
+      } else {
+        this.renderBranch(this.tree, root);
+      }
     }
-    for (const group of summaryByNode.get(null) || []) this.renderSummary(this.tree, group);
+    if (!this.branchFocus) for (const group of summaryByNode.get(null) || []) this.renderSummary(this.tree, group);
+    this.exitFocusButton.hidden = !this.branchReturn;
     this.selected = new Set([...this.selected].filter(node => this.cards.has(node) && !this.summaryTargets.has(node)));
     this.updateSelection();
+    if (anchor && position) this.keepPosition(follow(anchor), position);
     this.draw();
     if (focused) this.cards.get(follow(focused))?.querySelector(".pmm-title")?.focus({ preventScroll: true });
   }
 
   renderBranch(parent, node) {
+    if (this.cards.has(node)) return;
     const branch = parent.createDiv("pmm-branch");
     const card = this.renderCard(branch, node, false);
     const children = node.children.filter(child => !this.summaryTargets.has(child));
@@ -402,7 +719,6 @@ class MindMapView extends FileView {
       const pill = this.button(column, String(count), () => this.toggleFold(node), "Show " + count + " hidden nodes");
       pill.classList.add("pmm-fold");
       pill.setAttribute("aria-expanded", "false");
-      this.foldAnchors.set(node, pill);
     } else if (children.length) {
       column = branch.createDiv("pmm-children");
       for (const child of children) this.renderBranch(column, child);
@@ -414,6 +730,7 @@ class MindMapView extends FileView {
   }
 
   renderSummary(parent, group, fallback) {
+    if (this.cards.has(group.target)) return;
     const branch = parent.createDiv("pmm-branch pmm-summary-branch");
     const summaryCard = this.renderCard(branch, group.target, true);
     this.groups.push({ ...group, fallback, summaryCard });
@@ -425,16 +742,73 @@ class MindMapView extends FileView {
     }
   }
 
+  editSummaryMembers(target) {
+    const doc = this.doc;
+    const relation = doc.summaries.find(entry => entry.target === target.id);
+    if (!relation) return;
+    const source = doc.resolve(relation.source);
+    const selected = new Set(relation.members ? relation.members.map(id => doc.resolve(id)) :
+      source?.children.filter(node => !this.summaryTargets.has(node)) || []);
+    const modal = new Modal(this.app);
+    modal.setTitle("Edit summary members");
+    modal.contentEl.createEl("p", { text: "Choose the nodes this summary should cover. Saving uses the selected nodes." });
+    const filter = modal.contentEl.createEl("input", { attr: { type: "search", placeholder: "Filter nodes", "aria-label": "Filter nodes" } });
+    const list = modal.contentEl.createDiv("pmm-member-list");
+    const rows = [];
+    for (const node of doc.nodes) {
+      if (this.summaryTargets.has(node)) continue;
+      const trail = [];
+      for (let item = node; item && item !== target; item = item.parent) trail.unshift(item);
+      if (trail[0]?.parent === target) continue;
+      const label = trail.map(item => item.text).join(" / ");
+      const row = list.createEl("label");
+      const check = row.createEl("input", { attr: { type: "checkbox" } });
+      check.checked = selected.has(node);
+      row.createSpan({ text: label });
+      check.addEventListener("change", () => {
+        if (check.checked) selected.add(node);
+        else selected.delete(node);
+        save.disabled = !selected.size;
+      });
+      rows.push({ row, label: label.toLocaleLowerCase() });
+    }
+    filter.addEventListener("input", () => {
+      const query = filter.value.trim().toLocaleLowerCase();
+      for (const { row, label } of rows) row.hidden = !label.includes(query);
+    });
+    const controls = modal.contentEl.createDiv("modal-button-container");
+    this.button(controls, "Cancel", () => modal.close());
+    const save = this.button(controls, "Save members", async () => {
+      save.disabled = true;
+      const result = await this.mutate(updated => {
+        this.nodeIn(updated, doc, target);
+        const current = updated.summaries.find(entry => entry.target === target.id);
+        if (JSON.stringify(current) !== JSON.stringify(relation)) throw new Error("The summary has changed.");
+        const members = [...selected].sort((a, b) => a.line - b.line)
+          .map(node => updated.ensureId(this.nodeIn(updated, doc, node)));
+        updated.setRelations(SUMMARIES, updated.summaries.map(entry => entry === current ?
+          { members, target: target.id } : entry));
+        return target.id;
+      });
+      if (result) modal.close();
+      else save.disabled = !selected.size;
+    });
+    save.disabled = !selected.size;
+    modal.open();
+  }
+
   hiddenCount(node) {
     return node.children.reduce((count, child) => this.summaryTargets.has(child) ? count :
       count + 1 + this.hiddenCount(child), 0);
   }
 
   toggleFold(node) {
+    const position = this.cards.get(node)?.getBoundingClientRect();
     const key = node.id || node.line;
     if (this.collapsed.has(key)) this.collapsed.delete(key);
     else this.collapsed.add(key);
-    this.render(this.doc);
+    this.render(this.doc, false);
+    this.keepPosition(node, position);
     this.cards.get(node)?.querySelector(".pmm-title")?.focus({ preventScroll: true });
   }
 
@@ -469,8 +843,7 @@ class MindMapView extends FileView {
           const hit = title.ownerDocument.elementFromPoint(next.clientX, next.clientY)?.closest(".pmm-card");
           const target = [...this.cards].find(([candidate, element]) => candidate !== node && element === hit)?.[0];
           if (target) {
-            this.cancelDrag?.();
-            this.saveArrow(doc, node, target);
+            this.finishArrow(doc, node, target);
           }
         };
         title.addEventListener("pointerup", finish, { once: true });
@@ -483,10 +856,12 @@ class MindMapView extends FileView {
       if (event.target.closest("table, button, input, textarea, a, .pmm-table-wrap")) return;
       if (this.arrowOrigin) {
         const origin = this.arrowOrigin;
-        this.cancelDrag?.();
-        if (origin !== node) this.saveArrow(doc, origin, node);
+        if (origin !== node) this.finishArrow(doc, origin, node);
         return;
       }
+      this.selectedArrow = null;
+      this.arrowEndpoint = node.id;
+      this.updateArrowHighlights();
       if (summary) {
         this.focusNode(node);
         return;
@@ -534,10 +909,67 @@ class MindMapView extends FileView {
       const link = event.target.closest("a.internal-link");
       if (link) {
         event.preventDefault();
-        void this.app.workspace.openLinkText(link.dataset.href || link.getAttribute("href"), this.file.path, true);
+        const target = link.dataset.href || link.getAttribute("href");
+        void this.openReference(target, event.ctrlKey || event.metaKey).catch(error => this.showError(error));
       }
     });
     return done;
+  }
+
+  async openReference(link, newTab) {
+    const sourcePath = this.file.path;
+    const { workspace, metadataCache } = this.app;
+    const { path, subpath } = parseLinktext(link);
+    const file = path ? metadataCache.getFirstLinkpathDest(path, sourcePath) : this.file;
+    if (newTab || file?.extension !== "md") {
+      await workspace.openLinkText(link, sourcePath, true);
+      return;
+    }
+    const leaf = workspace.getLeavesOfType(REFERENCE_VIEW)[0] || workspace.getRightLeaf(true);
+    if (!leaf) {
+      await workspace.openLinkText(link, sourcePath, true);
+      return;
+    }
+    await leaf.setViewState({ type: REFERENCE_VIEW, active: false });
+    await leaf.view.showReference(file, subpath);
+    await workspace.revealLeaf(leaf);
+  }
+
+  pickReference(onPick, onClose) {
+    const { vault, metadataCache } = this.app;
+    const files = vault.getMarkdownFiles();
+    const picker = new class extends SuggestModal {
+      getSuggestions(query) {
+        const [name, ...fragments] = query.trim().toLocaleLowerCase().split("#");
+        const matches = files.filter(file => file.path.toLocaleLowerCase().includes(name.trim()));
+        if (!fragments.length) return matches.slice(0, 80).map(file => ({ file, text: file.basename }));
+        const fragment = fragments.join("#").trim();
+        const results = [];
+        for (const file of matches) {
+          const cache = metadataCache.getFileCache(file);
+          for (const heading of cache?.headings || []) {
+            if (heading.heading.toLocaleLowerCase().includes(fragment)) {
+              results.push({ file, text: heading.heading, subpath: "#" + heading.heading });
+            }
+          }
+          for (const id of Object.keys(cache?.blocks || {})) {
+            if (("^" + id.toLocaleLowerCase()).includes(fragment)) {
+              results.push({ file, text: "^" + id, subpath: "#^" + id });
+            }
+          }
+          if (results.length >= 80) break;
+        }
+        return results.slice(0, 80);
+      }
+      renderSuggestion(result, element) {
+        element.createDiv({ text: result.text });
+        element.createDiv({ cls: "pmm-search-trail", text: result.file.path });
+      }
+      onChooseSuggestion(result) { onPick(result); }
+      onClose() { super.onClose(); queueMicrotask(onClose); }
+    }(this.app);
+    picker.setPlaceholder("Find a note · use # for headings or #^ for block IDs");
+    picker.open();
   }
 
   addImageResizeHandle(image, index, doc, node) {
@@ -664,8 +1096,8 @@ class MindMapView extends FileView {
     this.clearDrop();
     if (!drop) return;
     void this.mutate(updated => {
-      updated.move(this.nodeIn(updated, move.doc, move.node), this.nodeIn(updated, move.doc, drop.node), drop.placement);
-    });
+      return updated.move(this.nodeIn(updated, move.doc, move.node), this.nodeIn(updated, move.doc, drop.node), drop.placement);
+    }, move.node);
   }
 
   handleNodeKey(event, title, node) {
@@ -682,15 +1114,37 @@ class MindMapView extends FileView {
   }
 
   deleteNode(doc, node) {
-    return this.mutate(updated => {
+    let confirmed = false;
+    const remove = () => this.mutate(updated => {
+      if (confirmed && updated.source !== doc.source) throw new Error("The note has changed. Try again.");
       const current = this.nodeIn(updated, doc, node);
+      if (!confirmed && updated.hasUnrepresentedContent(current)) throw new Error("The branch has changed. Try again.");
       updated.deleteBranch(current);
       const draft = new Document(updated.result(), parseYaml);
       return draft.nodes.findLast(item => item.line < current.line)?.line ?? draft.nodes[0]?.line;
+    }, node);
+    try {
+      if (!doc.hasUnrepresentedContent(node)) return remove();
+    } catch (error) {
+      this.showError(error);
+      return;
+    }
+    const modal = new Modal(this.app);
+    modal.setTitle("Delete branch?");
+    modal.contentEl.createEl("p", { text: "This branch contains Markdown that is hidden in the mind map. Deleting the branch will also delete that content from the note." });
+    const controls = modal.contentEl.createDiv("modal-button-container");
+    const cancel = this.button(controls, "Cancel", () => modal.close());
+    const confirm = this.button(controls, "Delete branch", () => {
+      modal.close();
+      confirmed = true;
+      void remove();
     });
+    confirm.addClass("mod-warning");
+    modal.open();
+    cancel.focus();
   }
 
-  editNode(title, node) {
+  editNode(title, node, insertReference = false) {
     if (title.querySelector("textarea")) return;
     const doc = this.doc;
     const original = title.firstElementChild;
@@ -698,7 +1152,7 @@ class MindMapView extends FileView {
     const previous = doc.editorText(node);
     const input = title.createEl("textarea", { attr: {
       "aria-label": "Node text",
-      title: "Tab for child · Enter for sibling · Ctrl+Enter or Shift+Enter for line break · Esc to cancel",
+      title: "Tab for child · Enter for sibling · Ctrl/Cmd+K for a note link · Ctrl+Enter or Shift+Enter for a line break · Esc to cancel",
     } });
     input.classList.add("pmm-inline-edit");
     input.value = previous;
@@ -710,6 +1164,7 @@ class MindMapView extends FileView {
     resize();
     input.addEventListener("input", resize);
     let finished = false;
+    let pickingReference = false;
     const owner = input.ownerDocument.defaultView;
     const release = () => owner.removeEventListener("keydown", onKey, true);
     const finish = async (save, placement, restoreFocus = false) => {
@@ -730,7 +1185,7 @@ class MindMapView extends FileView {
             draft.addSibling(origin, false, "New node");
           updated.replaceWith(draft.result());
           return line;
-        });
+        }, placement ? undefined : node);
         if (!changed && title.isConnected) {
           finished = false;
           if (restoreFocus) input.focus();
@@ -748,12 +1203,35 @@ class MindMapView extends FileView {
         else next?.focus({ preventScroll: true });
       }
     };
+    const insertLink = () => {
+      if (pickingReference || finished) return;
+      pickingReference = true;
+      const { selectionStart: start, selectionEnd: end } = input;
+      const sourcePath = this.file.path;
+      this.pickReference(({ file, subpath }) => {
+        if (!input.isConnected) return;
+        const link = this.app.fileManager.generateMarkdownLink(file, sourcePath, subpath);
+        const prefix = start === end && start > 0 && /\S/.test(input.value[start - 1]) ? " " : "";
+        const suffix = start === end && /\S/.test(input.value[end] || "") ? " " : "";
+        input.setRangeText(prefix + link + suffix, start, end, "end");
+        resize();
+      }, () => {
+        pickingReference = false;
+        if (input.isConnected) input.focus({ preventScroll: true });
+      });
+    };
     const onKey = event => {
       if (event.target !== input) {
         if (!input.isConnected) release();
         return;
       }
       if (event.isComposing || event.keyCode === 229) return;
+      if (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        if (!event.repeat) insertLink();
+        return;
+      }
       if (event.key !== "Enter" && event.key !== "Escape" && event.key !== "Tab") return;
       event.stopImmediatePropagation();
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey || event.shiftKey)) {
@@ -768,7 +1246,7 @@ class MindMapView extends FileView {
       }
     };
     owner.addEventListener("keydown", onKey, true);
-    input.addEventListener("blur", () => void finish(true));
+    input.addEventListener("blur", () => { if (!pickingReference) void finish(true); });
     input.addEventListener("paste", event => {
       if (!isImagePaste(event)) return;
       if (!input.value.trim()) return;
@@ -780,7 +1258,10 @@ class MindMapView extends FileView {
       this.pasteImages(event, node, draft);
     });
     input.focus();
-    input.select();
+    if (insertReference) {
+      input.setSelectionRange(input.value.length, input.value.length);
+      insertLink();
+    } else input.select();
   }
 
   async createChildNode(node) {
@@ -891,6 +1372,10 @@ class MindMapView extends FileView {
       staging = false;
       resumeSaving();
       await view.save();
+      if (this.file === file && await vault.read(file) === updated.result()) {
+        const key = node.id ?? node.line;
+        this.recordHistory(doc.source, updated.result(), key, key);
+      }
       await this.reload(file);
     } finally {
       vault.offref(created);
@@ -914,7 +1399,9 @@ class MindMapView extends FileView {
     this.addSelectionMenuItem(menu);
     const card = this.cards.get(node);
     menu.addItem(item => item.setTitle("Edit node").onClick(() => this.editNode(card.querySelector(".pmm-title"), node)));
+    menu.addItem(item => item.setTitle("Insert note link").onClick(() => this.editNode(card.querySelector(".pmm-title"), node, true)));
     menu.addItem(item => item.setTitle("Add child").onClick(() => this.createChildNode(node)));
+    menu.addItem(item => item.setTitle("Focus branch").onClick(() => this.focusBranch(node)));
     if (!this.summaryTargets.has(node)) {
       menu.addItem(item => item.setTitle("Add sibling above").onClick(() => this.addSibling(node, true)));
       menu.addItem(item => item.setTitle("Add sibling below").onClick(() => this.addSibling(node, false)));
@@ -938,6 +1425,7 @@ class MindMapView extends FileView {
     }));
     const existing = node.id && doc.summaries.find(entry => entry.source === node.id);
     if (this.summaryTargets.has(node)) {
+      menu.addItem(item => item.setTitle("Edit summary members").onClick(() => this.editSummaryMembers(node)));
       menu.addItem(item => item.setTitle("Remove summary").onClick(() => this.mutate(updated => {
         this.nodeIn(updated, doc, node);
         updated.setRelations(SUMMARIES, updated.summaries.filter(entry => entry.target !== node.id));
@@ -979,9 +1467,10 @@ class MindMapView extends FileView {
       entry.source !== relation.source || entry.target !== relation.target)));
   }
 
-  chooseArrowTarget(node) {
+  chooseArrowTarget(node, replacement) {
     this.cancelDrag?.();
     this.arrowOrigin = node;
+    this.arrowReplacement = replacement;
     this.canvas.classList.add("pmm-connecting");
     const surface = this.canvas;
     const card = this.cards.get(node);
@@ -999,7 +1488,7 @@ class MindMapView extends FileView {
       const destination = target ? this.box(this.cards.get(target)) : {
         x: cursorX, y: cursorY, left: cursorX, right: cursorX, top: cursorY, bottom: cursorY,
       };
-      drag.setAttribute("d", route(origin, destination));
+      drag.setAttribute("d", replacement?.endpoint === "source" ? route(destination, origin) : route(origin, destination));
     };
     const move = event => {
       x = event.clientX;
@@ -1029,19 +1518,89 @@ class MindMapView extends FileView {
       card.classList.remove("pmm-target");
       drag?.remove();
       this.arrowOrigin = null;
+      this.arrowReplacement = null;
       this.cancelDrag = null;
       this.drawDrag = null;
     };
   }
 
-  saveArrow(doc, origin, destination) {
-    void this.mutate(updated => {
+  finishArrow(doc, fixed, picked) {
+    const replacement = this.arrowReplacement;
+    this.cancelDrag?.();
+    return replacement?.endpoint === "source" ? this.saveArrow(doc, picked, fixed, replacement.relation) :
+      this.saveArrow(doc, fixed, picked, replacement?.relation);
+  }
+
+  saveArrow(doc, origin, destination, replaced) {
+    return this.mutate(updated => {
       const source = updated.ensureId(this.nodeIn(updated, doc, origin));
       const target = updated.ensureId(this.nodeIn(updated, doc, destination));
-      if (!updated.arrows.some(entry => entry.source === source && entry.target === target)) {
+      if (source === target) return;
+      const same = (entry, other) => entry.source === other.source && entry.target === other.target;
+      if (replaced) {
+        if (!updated.arrows.some(entry => same(entry, replaced))) throw new Error("The arrow has changed.");
+        if (same(replaced, { source, target })) return;
+        if (updated.arrows.some(entry => same(entry, { source, target }))) throw new Error("That arrow already exists.");
+        updated.setRelations(ARROWS, updated.arrows.map(entry => same(entry, replaced) ? { ...entry, source, target } : entry));
+      } else if (!updated.arrows.some(entry => same(entry, { source, target }))) {
         updated.setRelations(ARROWS, [...updated.arrows, { source, target }]);
       }
     });
+  }
+
+  arrowMenu(relation, event) {
+    const menu = new Menu();
+    menu.addItem(item => item.setTitle(relation.label ? "Edit label" : "Add label")
+      .onClick(() => this.editArrowLabel(relation)));
+    if (relation.label) menu.addItem(item => item.setTitle("Remove label")
+      .onClick(() => this.setArrowLabel(relation, "")));
+    menu.addSeparator();
+    for (const [endpoint, fixed] of [["source", relation.target], ["target", relation.source]]) {
+      const node = this.doc.resolve(fixed);
+      menu.addItem(item => item.setTitle(endpoint === "source" ? "Change arrow start" : "Change arrow end")
+        .onClick(() => {
+          if (!this.cards.has(node)) this.revealNode(node);
+          if (!this.cards.has(node)) return;
+          this.chooseArrowTarget(node, { endpoint, relation });
+        }));
+    }
+    menu.addItem(item => item.setTitle("Remove arrow").onClick(() => this.removeArrow(relation)));
+    menu.showAtMouseEvent(event);
+  }
+
+  setArrowLabel(relation, value) {
+    this.selectedArrow = relation.source + " " + relation.target;
+    this.arrowEndpoint = null;
+    return this.mutate(updated => {
+      const current = updated.arrows.find(entry => entry.source === relation.source && entry.target === relation.target);
+      if (!current || current.label !== relation.label) throw new Error("The arrow has changed.");
+      const { source, target } = current;
+      const replacement = value ? { source, target, label: value } : { source, target };
+      updated.setRelations(ARROWS, updated.arrows.map(entry => entry === current ? replacement : entry));
+    });
+  }
+
+  editArrowLabel(relation) {
+    const modal = new Modal(this.app);
+    modal.setTitle(relation.label ? "Edit arrow label" : "Add arrow label");
+    const form = modal.contentEl.createEl("form");
+    const input = form.createEl("input", { cls: "pmm-arrow-label-input", attr: { type: "text", "aria-label": "Arrow label" } });
+    input.value = relation.label || "";
+    const controls = form.createDiv("modal-button-container");
+    this.button(controls, "Cancel", () => modal.close());
+    const save = controls.createEl("button", { text: "Save label", attr: { type: "submit" } });
+    save.disabled = !input.value.trim();
+    input.addEventListener("input", () => { save.disabled = !input.value.trim(); });
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      save.disabled = true;
+      if (await this.setArrowLabel(relation, input.value.trim())) modal.close();
+      else save.disabled = !input.value.trim();
+    });
+    modal.open();
+    input.focus();
+    input.select();
   }
 
   renderTable(card, node, table) {
@@ -1057,6 +1616,9 @@ class MindMapView extends FileView {
     const sourceOrder = table.rows.slice(1).map((_, index) => index + 1);
     let order = sourceOrder;
     let editing = false;
+    let tableDrag;
+    let dropTarget;
+    let dropClass;
     const edit = (operation, reorder = false) => this.mutate(updated => {
       const original = doc.lines.slice(table.start, table.end);
       const current = this.nodeIn(updated, doc, node).tables.filter(candidate =>
@@ -1098,12 +1660,88 @@ class MindMapView extends FileView {
       }
     };
     const changeSort = col => {
-      if (editing) return;
+      if (editing || tableDrag) return;
       const current = sort();
       if (current?.col === col && current.direction === -1) this.tableSorts.delete(sortKey);
       else this.tableSorts.set(sortKey, { col, direction: current?.col === col ? -1 : 1 });
       updateSort();
     };
+    const clearTableDrop = () => {
+      if (dropClass) grid.querySelectorAll("." + dropClass).forEach(el => el.classList.remove(dropClass));
+      dropClass = null;
+      dropTarget = null;
+    };
+    const finishTableDrag = () => {
+      clearTableDrop();
+      tableDrag = null;
+      grid.classList.remove("pmm-table-dragging");
+    };
+    const dragHandle = (cell, axis, index) => {
+      const title = axis === "row" ? "Drag to move row" : "Drag to move column";
+      const handle = cell.createSpan({ cls: "pmm-table-grip pmm-table-grip-" + axis,
+        attr: { draggable: "true", title, "aria-label": title } });
+      setIcon(handle, axis === "row" ? "grip-vertical" : "grip-horizontal");
+      handle.addEventListener("dragstart", event => {
+        event.stopPropagation();
+        if (editing || !event.dataTransfer) { event.preventDefault(); return; }
+        tableDrag = { axis, index };
+        grid.classList.add("pmm-table-dragging");
+        event.dataTransfer.setData("text/plain", title);
+        event.dataTransfer.effectAllowed = "move";
+      });
+      handle.addEventListener("dragend", finishTableDrag);
+      handle.addEventListener("click", event => event.stopPropagation());
+    };
+    const previewTableDrop = event => {
+      if (!tableDrag) return;
+      event.stopPropagation();
+      clearTableDrop();
+      const cell = event.target.closest("td, th");
+      if (!cell || cell.closest("table") !== grid) return;
+      const row = cell.parentElement;
+      const byRow = tableDrag.axis === "row";
+      const index = byRow ? Number(row.dataset.sourceRow) : cell.cellIndex;
+      if ((byRow && index === 0) || index === tableDrag.index) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      const box = (byRow ? row : cell).getBoundingClientRect();
+      const before = byRow ? event.clientY < box.top + box.height / 2 : event.clientX < box.left + box.width / 2;
+      dropTarget = { index, before };
+      dropClass = "pmm-table-drop-" + tableDrag.axis + (before ? "-before" : "-after");
+      const markers = byRow ? [...row.cells] : rowElements.map(element => element.cells[index]);
+      for (const marker of markers) marker.classList.add(dropClass);
+    };
+    grid.addEventListener("dragover", previewTableDrop);
+    grid.addEventListener("dragleave", event => {
+      if (!grid.contains(event.relatedTarget)) clearTableDrop();
+    });
+    grid.addEventListener("drop", async event => {
+      if (!tableDrag) return;
+      event.preventDefault();
+      previewTableDrop(event);
+      const { axis, index } = tableDrag;
+      const destination = dropTarget;
+      finishTableDrag();
+      if (!destination) return;
+      const original = axis === "row" ? order : table.rules.map((_, col) => col);
+      const next = original.filter(item => item !== index);
+      next.splice(next.indexOf(destination.index) + (destination.before ? 0 : 1), 0, index);
+      if (next.every((item, position) => item === original[position])) return;
+      const previousSort = sort();
+      this.tableSorts.delete(sortKey);
+      const saved = axis === "row" ? await edit(next, true) : await edit((rows, rules) => {
+        const reorder = values => {
+          const previous = values.slice();
+          next.forEach((col, position) => { values[position] = previous[col]; });
+        };
+        reorder(rules);
+        rows.forEach(reorder);
+      });
+      if (!saved && previousSort && wrapper.isConnected) {
+        this.tableSorts.set(sortKey, previousSort);
+        updateSort();
+      }
+    });
     const showTableMenu = event => {
       if (editing) return;
       const { Menu } = require("obsidian");
@@ -1195,6 +1833,7 @@ class MindMapView extends FileView {
           sortButtons[c] = this.button(td, "↕", () => changeSort(c), "Sort by column " + (c + 1));
           sortButtons[c].classList.add("pmm-sort");
         }
+        if (r === 0 || c === 0) dragHandle(td, r === 0 ? "column" : "row", r === 0 ? c : r);
       });
     });
     wrapper.addEventListener("paste", event => {
@@ -1233,6 +1872,7 @@ class MindMapView extends FileView {
   }
 
   setZoom(value, event) {
+    this.cameraAnchor = null;
     const next = Math.max(0.2, Math.min(3, value));
     const rect = this.canvas.getBoundingClientRect();
     const x = event ? event.clientX - rect.left : rect.width / 2;
@@ -1245,6 +1885,12 @@ class MindMapView extends FileView {
   }
 
   applyCamera() {
+    const anchor = this.cameraAnchor;
+    const card = anchor && this.cards.get(anchor.node);
+    if (card) {
+      const box = this.box(card);
+      this.pan = { x: anchor.x - box.left * this.zoom, y: anchor.y - box.top * this.zoom };
+    }
     this.stage.style.transform = "translate(" + this.pan.x + "px, " + this.pan.y + "px) scale(" + this.zoom + ")";
   }
 
@@ -1278,23 +1924,24 @@ class MindMapView extends FileView {
     return path;
   }
 
-  arrowAnchor(node) {
-    if (this.cards.has(node)) return this.cards.get(node);
-    for (let parent = node?.parent; parent; parent = parent.parent) {
-      const pill = this.foldAnchors.get(parent);
-      if (pill) return pill;
-    }
-  }
-
   updateArrowHighlights() {
     for (const endpoint of this.canvas.querySelectorAll(".pmm-arrow-source, .pmm-arrow-target")) {
       endpoint.classList.remove("pmm-arrow-source", "pmm-arrow-target");
     }
     const focused = this.svg.querySelector(".pmm-arrow-hit:focus")?.dataset.arrow;
-    for (const [key, { line, source, target }] of this.arrowPaths) {
-      const active = key === this.hoveredArrow || key === this.selectedArrow || key === focused;
+    for (const [key, { line, topLine, label, relation, source, target }] of this.arrowPaths) {
+      const raised = key === this.selectedArrow || (this.arrowEndpoint &&
+        (this.arrowEndpoint === relation.source || this.arrowEndpoint === relation.target));
+      const onTop = raised || this.arrowMode === "top";
+      const active = raised || key === this.hoveredArrow || key === focused;
+      line.style.visibility = onTop ? "hidden" : "";
+      topLine.style.visibility = onTop ? "" : "hidden";
+      if (label) label.hidden = !onTop;
       line.classList.toggle("pmm-arrow-active", active);
-      line.setAttribute("marker-end", "url(#" + this.markerId + (active ? "-active" : "") + ")");
+      topLine.classList.toggle("pmm-arrow-active", active);
+      const marker = "url(#" + this.markerId + (active ? "-active" : "") + ")";
+      line.setAttribute("marker-end", marker);
+      topLine.setAttribute("marker-end", marker);
       if (active) {
         source.classList.add("pmm-arrow-source");
         target.classList.add("pmm-arrow-target");
@@ -1308,6 +1955,8 @@ class MindMapView extends FileView {
     this.hoveredArrow = null;
     this.arrowPaths.clear();
     this.svg.replaceChildren();
+    this.arrowOverlay.replaceChildren();
+    this.arrowLabels.empty();
     const defs = document.createElementNS(SVG, "defs");
     const marker = document.createElementNS(SVG, "marker");
     for (const [key, value] of Object.entries({
@@ -1351,16 +2000,33 @@ class MindMapView extends FileView {
           "M " + box.right + " " + box.y + " H " + x);
       }
     }
-    const arrows = this.showArrows ? this.doc?.arrows || [] : [];
+    const arrows = this.doc?.arrows || [];
     for (const relation of arrows) {
-      const source = this.arrowAnchor(this.doc.resolve(relation.source));
-      const target = this.arrowAnchor(this.doc.resolve(relation.target));
+      const source = this.cards.get(this.doc.resolve(relation.source));
+      const target = this.cards.get(this.doc.resolve(relation.target));
       if (!source || !target || source === target) continue;
       const d = route(this.box(source), this.box(target));
       const key = relation.source + " " + relation.target;
       const line = this.path("pmm-arrow", d, true);
       const hit = this.path("pmm-arrow-hit", d);
-      this.arrowPaths.set(key, { line, hit, source, target });
+      const topLine = line.cloneNode();
+      this.arrowOverlay.append(topLine);
+      let label;
+      if (relation.label) {
+        const point = line.getPointAtLength(line.getTotalLength() / 2);
+        label = this.arrowLabels.createEl("button", { cls: "pmm-arrow-label", text: relation.label,
+          attr: { type: "button", title: "Arrow label · Double-click to edit" } });
+        label.style.left = point.x + "px";
+        label.style.top = point.y + "px";
+        label.addEventListener("click", () => selectArrow());
+        label.addEventListener("dblclick", () => this.editArrowLabel(relation));
+        label.addEventListener("contextmenu", event => {
+          event.preventDefault();
+          event.stopPropagation();
+          this.arrowMenu(relation, event);
+        });
+      }
+      this.arrowPaths.set(key, { line, topLine, label, relation, hit, source, target });
       hit.dataset.arrow = key;
       hit.setAttribute("tabindex", "0");
       hit.setAttribute("aria-label", "Arrow " + relation.source + " to " + relation.target);
@@ -1379,6 +2045,7 @@ class MindMapView extends FileView {
           event.preventDefault();
           event.stopPropagation();
           this.selectedArrow = null;
+          this.arrowEndpoint = null;
           this.hoveredArrow = null;
           hit.blur();
           this.updateArrowHighlights();
@@ -1389,10 +2056,17 @@ class MindMapView extends FileView {
           void this.removeArrow(relation);
         }
       });
-      hit.addEventListener("click", () => {
+      const selectArrow = () => {
         this.selectedArrow = key;
+        this.arrowEndpoint = null;
         hit.focus({ preventScroll: true });
         this.updateArrowHighlights();
+      };
+      hit.addEventListener("click", selectArrow);
+      hit.addEventListener("contextmenu", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!this.panDragged) this.arrowMenu(relation, event);
       });
     }
     if (!this.arrowPaths.has(this.selectedArrow)) this.selectedArrow = null;
@@ -1447,9 +2121,51 @@ function route(a, b) {
   return "M " + a.x + " " + y1 + " C " + a.x + " " + middle + " " + b.x + " " + middle + " " + b.x + " " + y2;
 }
 
+class ReferenceView extends ItemView {
+  getViewType() { return REFERENCE_VIEW; }
+  getDisplayText() { return "Mind map reference"; }
+  getIcon() { return "file-text"; }
+
+  async showReference(file, subpath) {
+    if (this.renderer) this.removeChild(this.renderer);
+    const renderer = this.renderer = this.addChild(new Component());
+    const panel = this.contentEl;
+    panel.empty();
+    panel.addClass("pmm-reference");
+    const header = panel.createDiv("pmm-reference-header");
+    header.createEl("strong", { text: file.basename });
+    const open = header.createEl("button", { text: "Open note", attr: { type: "button" } });
+    open.addEventListener("click", () => {
+      void this.app.workspace.openLinkText(file.path + (subpath || ""), file.path, true);
+    });
+    const content = panel.createDiv("markdown-rendered pmm-reference-body");
+    const source = await this.app.vault.cachedRead(file);
+    if (this.renderer !== renderer) return;
+    const cache = this.app.metadataCache.getFileCache(file);
+    const range = subpath && cache ? resolveSubpath(cache, subpath) : null;
+    if (subpath && !range) content.createEl("p", { text: "Section or block not found. Showing the full note." });
+    const end = range?.type === "heading" ? range.next?.position.start.offset : range?.end?.offset;
+    const excerpt = range ? source.slice(range.start.offset, end) : source.slice(cache?.frontmatterPosition?.end.offset || 0);
+    await MarkdownRenderer.render(this.app, excerpt, content, file.path, renderer);
+    panel.scrollTop = 0;
+    content.addEventListener("click", event => {
+      const link = event.target.closest("a.internal-link");
+      if (!link) return;
+      event.preventDefault();
+      void this.app.workspace.openLinkText(link.dataset.href || link.getAttribute("href"), file.path, true);
+    });
+  }
+
+  async onClose() {
+    if (this.renderer) this.removeChild(this.renderer);
+    this.renderer = null;
+  }
+}
+
 module.exports = class PureMarkMap extends Plugin {
   onload() {
     this.registerView(VIEW, leaf => new MindMapView(leaf));
+    this.registerView(REFERENCE_VIEW, leaf => new ReferenceView(leaf));
     this.addCommand({
       id: "open-mind-map",
       name: "Open as mind map",
@@ -1470,8 +2186,15 @@ module.exports = class PureMarkMap extends Plugin {
   async open(file) {
     try {
       const leaf = this.app.workspace.getLeaf(false);
+      if (leaf.view.getViewType() === VIEW && leaf.view.file === file) return;
+      const editor = leaf.view.getViewType() === "markdown" && leaf.view.file === file ? leaf.view.editor : null;
+      const line = editor?.getCursor().line;
+      const saved = markdownReturn.get(leaf);
+      if (editor) await leaf.view.save();
+      markdownReturn.delete(leaf);
       await leaf.setViewState({ type: VIEW, state: { file: file.path }, active: true });
       await this.app.workspace.revealLeaf(leaf);
+      if (leaf.view.file === file) leaf.view.returnFromMarkdown(saved?.file === file ? saved : null, line);
     } catch (error) {
       const message = error?.message || String(error);
       new Notice("PureMarkMap · " + message);

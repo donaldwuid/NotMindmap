@@ -46,10 +46,20 @@ function readRelations(value, key) {
   if (value == null) return [];
   if (!Array.isArray(value)) throw new Error(key + " must be a list property.");
   return value.map(item => {
-    const match = typeof item === "string" && /^([a-zA-Z0-9-]+(?:,\s*[a-zA-Z0-9-]+)*)\s*->\s*([a-zA-Z0-9-]+)$/.exec(item);
+    if (key === ARROWS && item && typeof item === "object" && !Array.isArray(item)) {
+      if (typeof item.from !== "string" || !ID.test(item.from) ||
+          typeof item.to !== "string" || !ID.test(item.to) ||
+          typeof item.label !== "string" || !item.label.trim() || /[\r\n]/.test(item.label) ||
+          Object.keys(item).some(field => !["from", "to", "label"].includes(field))) {
+        throw new Error("Invalid arrow. Use from, to, and a one-line label.");
+      }
+      return { source: item.from, target: item.to, label: item.label };
+    }
+    const match = typeof item === "string" && /^(\[[a-zA-Z0-9-]+\]|[a-zA-Z0-9-]+(?:,\s*[a-zA-Z0-9-]+)*)\s*->\s*([a-zA-Z0-9-]+)$/.exec(item);
     if (!match) throw new Error(key + " contains an invalid relation. Use source -> target.");
-    const ids = match[1].split(/,\s*/);
-    if (ids.length > 1) {
+    const singleMember = match[1].startsWith("[");
+    const ids = singleMember ? [match[1].slice(1, -1)] : match[1].split(/,\s*/);
+    if (singleMember || ids.length > 1) {
       if (key !== SUMMARIES) throw new Error(key + " accepts only one source per arrow.");
       return { members: ids, target: match[2] };
     }
@@ -103,14 +113,15 @@ class Document {
     const items = [];
     let fence;
     let comment = "";
+    let math = false;
     for (let index = this.close + 1; index < this.lines.length; index++) {
       const line = this.lines[index];
       const list = /^([ \t]*)([-+*]|\d+[.)])([ \t]+)(.*)$/.exec(line);
-      const heading = /^([ ]{0,3})(#{1,6})([ \t]+)(.*)$/.exec(line);
-      const fenceMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(list ? list[4] : line);
+      const atx = /^([ ]{0,3})(#{1,6})([ \t]+)(.*)$/.exec(line);
+      const fenceLine = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
       if (fence) {
-        if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length &&
-            !fenceMatch[2].trim()) fence = undefined;
+        if (fenceLine && fenceLine[1][0] === fence[0] && fenceLine[1].length >= fence.length &&
+            !fenceLine[2].trim()) fence = undefined;
         continue;
       }
       if (comment) {
@@ -118,20 +129,35 @@ class Document {
         continue;
       }
       const trimmed = line.trimStart();
+      if (math) {
+        if (trimmed.trimEnd() === "$$") math = false;
+        continue;
+      }
+      if (trimmed.trimEnd() === "$$") {
+        math = true;
+        continue;
+      }
       if (trimmed.startsWith("<!--") || trimmed.startsWith("%%")) {
         const stop = trimmed.startsWith("<!--") ? "-->" : "%%";
         if (!trimmed.slice(trimmed.startsWith("<!--") ? 4 : 2).includes(stop)) comment = stop;
         continue;
       }
-      if (fenceMatch && !list) {
-        fence = fenceMatch[1];
+      if (fenceLine) {
+        fence = fenceLine[1];
         continue;
       }
+      const underline = !atx && !list && /^ {0,3}([=-])\1*[ \t]*$/.exec(this.lines[index + 1] || "");
+      const setext = underline && /^([ ]{0,3})(\S.*)$/.exec(line);
+      const heading = atx || (setext && !/^(?:>|\^|\$\$|\|)/.test(trimmed) &&
+        !/^(?:\*\s*){3,}$|^(?:[-_]\s*){3,}$/.test(trimmed) &&
+        [line, setext[1], "", "", setext[2]]);
       if (heading && !(items.length && width(heading[1]) >= items.at(-1).contentIndent)) {
+        const level = atx ? atx[2].length : underline[1] === "=" ? 1 : 2;
         items.length = 0;
-        while (headings.length && headings.at(-1).level >= heading[2].length) headings.pop();
-        const node = this.addNode(index, heading, headings.at(-1), true);
+        while (headings.length && headings.at(-1).level >= level) headings.pop();
+        const node = this.addNode(index, heading, headings.at(-1), level, !atx);
         headings.push(node);
+        if (node.setext) index++;
         // An immediately following Markdown paragraph is the heading's detail.
         if (!this.lines[index + 1]?.trim() && index + 2 < this.lines.length) {
           index = this.readDetail(node, index + 2) - 1;
@@ -142,9 +168,10 @@ class Document {
         const indent = width(list[1]);
         while (items.length && indent < items.at(-1).contentIndent) items.pop();
         if (!items.length && indent >= 4) continue;
-        const node = this.addNode(index, list, items.at(-1) || headings.at(-1), false);
+        const node = this.addNode(index, list, items.at(-1) || headings.at(-1), 0);
         items.push(node);
-        if (fenceMatch) fence = fenceMatch[1];
+        const listFence = /^(`{3,}|~{3,})/.exec(list[4]);
+        if (listFence) fence = listFence[1];
         else index = this.readDetail(node, index + 1) - 1;
         continue;
       }
@@ -160,15 +187,15 @@ class Document {
     }
   }
 
-  addNode(line, match, parent, heading) {
+  addNode(line, match, parent, level, setext = false) {
     const [, indent, marker, space, raw] = match;
     const id = /(?:^|\s)\^([a-zA-Z0-9-]+)\s*$/.exec(raw);
     const end = id ? id.index : raw.length;
     const title = raw.slice(0, end);
-    const closing = heading ? /[ \t]+#+[ \t]*$/.exec(title)?.[0] || "" : "";
+    const closing = level && !setext ? /[ \t]+#+[ \t]*$/.exec(title)?.[0] || "" : "";
     const node = {
       line, parent, children: [], tables: [], indent, marker, space,
-      heading, level: heading ? marker.length : 0,
+      heading: level > 0, level, setext, titleEnd: line + (setext ? 2 : 1),
       contentIndent: width(indent + marker + space),
       id: id?.[1], raw, text: title.slice(0, title.length - closing.length), closing, detail: [],
     };
@@ -189,14 +216,14 @@ class Document {
       const trimmed = line.trimStart();
       const indent = line.slice(0, line.length - trimmed.length);
       if (!trimmed || width(indent) < minimum ||
-          /^(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,}|<!--|%%|\^|(?:\*\s*){3,}$|(?:[-_]\s*){3,}$)/.test(trimmed) ||
+          /^(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,}|<!--|%%|\^|\$\$|(?:\*\s*){3,}$|(?:[-_]\s*){3,}$)/.test(trimmed) ||
           tableAt(this.lines, end, indent) ||
           /^ {0,3}(?:=+|-+)\s*$/.test(this.lines[end + 1] || "")) break;
       node.detail.push(trimmed);
       end++;
     }
     if (end > start) node.detailRange = [start, end];
-    return end === start ? node.line + 1 : end;
+    return end === start ? node.titleEnd : end;
   }
 
   editorText(node) {
@@ -233,14 +260,15 @@ class Document {
       const suffix = this.offsets[to] < this.source.length || this.offsets[to] > this.offsets[to - 1] + this.lines[to - 1].length ? this.eol : "";
       this.replace(this.offsets[from], this.offsets[to], body.length ? body.join(this.eol) + suffix : "");
     } else if (body.length) {
-      const blank = node.heading && this.lines[node.line + 1]?.trim() === "" &&
-        node.line + 2 < this.lines.length;
+      const blank = node.heading && this.lines[node.titleEnd]?.trim() === "" &&
+        node.titleEnd + 1 < this.lines.length;
       const prefix = node.heading && !blank ? this.eol : "";
-      const position = node.line + (blank ? 2 : 1);
+      const position = node.titleEnd + (blank ? 1 : 0);
       const after = node.heading && this.lines[position]?.trim() ? this.eol : "";
       const offset = this.offsets[position] ?? this.source.length;
       const boundary = offset && !/[\r\n]$/.test(this.source.slice(0, offset)) ? this.eol : "";
-      this.replace(offset, offset, boundary + prefix + body.join(this.eol) + after + (offset < this.source.length ? this.eol : ""));
+      const suffix = offset < this.source.length || /[\r\n]$/.test(this.source) ? this.eol : "";
+      this.replace(offset, offset, boundary + prefix + body.join(this.eol) + after + suffix);
     }
   }
 
@@ -267,10 +295,12 @@ class Document {
 
   setRelations(key, entries) {
     if (this.frontmatterError) throw this.frontmatterError;
-    const lines = entries.length ? [key + ":", ...entries.map(({ source, members, target }) => {
+    const lines = entries.length ? [key + ":", ...entries.map(({ source, members, target, label }) => {
       const ids = members || [source];
       if (!ids.length || !ids.every(id => typeof id === "string" && ID.test(id)) || !ID.test(target)) throw new Error("Invalid block ID.");
-      return '  - "' + ids.join(", ") + " -> " + target + '"';
+      if (key === ARROWS && label) return "  - " + JSON.stringify({ from: source, to: target, label });
+      const left = members?.length === 1 ? "[" + members[0] + "]" : ids.join(", ");
+      return '  - "' + left + " -> " + target + '"';
     })] : [];
     const body = lines.length ? lines.join(this.eol) + this.eol : "";
     if (this.close < 0) {
@@ -293,7 +323,14 @@ class Document {
     }
     const first = positions[0];
     let last = first + 1;
-    while (last < this.close && /^[ \t]*-[ \t]+\S/.test(this.lines[last])) last++;
+    const indent = /^([ \t]*)-\s+\S/.exec(this.lines[last] || "")?.[1].length;
+    while (last < this.close && indent !== undefined) {
+      const line = this.lines[last];
+      if (/^[ \t]*-\s+\S/.test(line) || (key === ARROWS && /^ +(?:from|to|label)\s*:/.test(line) &&
+          line.search(/\S/) > indent)) {
+        last++;
+      } else break;
+    }
     const existing = this.parseYaml(this.lines.slice(first, last).join("\n"));
     if (JSON.stringify(existing?.[key]) !== JSON.stringify(this.metadata[key])) {
       throw new Error("Convert " + key + " to a plain list property in Markdown.");
@@ -334,7 +371,7 @@ class Document {
         (this.lines.at(-1) === "" ? this.lines.length - 1 : this.lines.length);
       const prefix = line > this.close + 1 && this.lines[line - 1]?.trim() ? this.eol : "";
       const suffix = this.lines[line]?.trim() ? this.eol : "";
-      return this.insertAt(line, prefix + node.marker + " " + text + suffix) + (prefix ? 1 : 0);
+      return this.insertAt(line, prefix + "#".repeat(node.level) + " " + text + suffix) + (prefix ? 1 : 0);
     } else {
       const line = before ? node.line : this.listEnd(node);
       const marker = /^\d/.test(node.marker) ? "1" + node.marker.at(-1) : node.marker;
@@ -383,7 +420,7 @@ class Document {
 
   addTable(node) {
     const indent = node.heading ? "" : " ".repeat(node.contentIndent);
-    const line = Math.max(node.detailRange?.[1] ?? node.line + 1, ...node.tables.map(table => table.end));
+    const line = Math.max(node.detailRange?.[1] ?? node.titleEnd, ...node.tables.map(table => table.end));
     const rows = ["| Column 1 | Column 2 |", "| --- | --- |", "|  |  |"];
     const before = this.lines[line - 1]?.trim() ? this.eol : "";
     const after = this.lines[line]?.trim() ? this.eol : "";
@@ -422,8 +459,27 @@ class Document {
       candidate.level <= node.level)?.line ?? this.lines.length;
   }
 
+  branchEnd(node) {
+    return node.heading ? this.headingEnd(node) : this.listEnd(node);
+  }
+
+  hasUnrepresentedContent(node) {
+    const end = this.branchEnd(node);
+    const represented = new Set();
+    const mark = (start, stop) => {
+      for (let line = start; line < stop; line++) represented.add(line);
+    };
+    for (const item of this.nodes) {
+      if (item.line < node.line || item.line >= end) continue;
+      mark(item.line, item.titleEnd);
+      if (item.detailRange) mark(...item.detailRange);
+      for (const table of item.tables) mark(table.start, table.end);
+    }
+    return this.lines.slice(node.line, end).some((line, index) => line.trim() && !represented.has(node.line + index));
+  }
+
   deleteBranch(node) {
-    const end = node.heading ? this.headingEnd(node) : this.listEnd(node);
+    const end = this.branchEnd(node);
     const removed = new Set(this.nodes.filter(item => item.line >= node.line && item.line < end &&
       item.id && !this.duplicates.has(item.id)).map(item => item.id));
     const arrows = this.arrows.filter(({ source, target }) => !removed.has(source) && !removed.has(target));
@@ -431,7 +487,7 @@ class Document {
       if (removed.has(entry.source) || removed.has(entry.target)) return [];
       if (!entry.members) return [entry];
       const members = entry.members.filter(id => !removed.has(id));
-      return members.length === entry.members.length ? [entry] : members.length >= 2 ? [{ ...entry, members }] : [];
+      return members.length === entry.members.length ? [entry] : members.length ? [{ ...entry, members }] : [];
     });
     if (arrows.length !== this.arrows.length) this.setRelations(ARROWS, arrows);
     if (JSON.stringify(summaries) !== JSON.stringify(this.summaries)) this.setRelations(SUMMARIES, summaries);
@@ -459,6 +515,34 @@ class Document {
     for (let parent = target; parent; parent = parent.parent) {
       if (parent === node) throw new Error("A node cannot be moved into its own branch.");
     }
+    const siblings = parent => parent?.children || this.roots;
+    const from = siblings(node.parent);
+    const parent = placement === "child" ? target : target.parent;
+    const to = siblings(parent);
+    const expected = to.filter(item => item !== node);
+    const index = placement === "child" ? (node.heading ? expected.findIndex(item => item.heading) : 0) :
+      expected.indexOf(target) + (placement === "after" ? 1 : 0);
+    expected.splice(index < 0 ? expected.length : index, 0, node);
+    const edits = this.edits.length;
+    try {
+      const line = this.moveBranch(node, target, placement);
+      const draft = new Document(this.result(), this.parseYaml);
+      const matches = (actual, original) => actual.length === original.length && actual.every((item, i) => {
+        const prior = original[i];
+        const children = prior === parent ? expected : prior.children === from ? from.filter(child => child !== node) : prior.children;
+        return item.heading === prior.heading && item.id === prior.id && item.text === prior.text &&
+          (prior !== node || item.line === line) && matches(item.children, children);
+      });
+      const roots = to === this.roots ? expected : from === this.roots ? from.filter(item => item !== node) : this.roots;
+      if (!matches(draft.roots, roots)) throw new Error("This drop would change the Markdown outline unexpectedly.");
+      return line;
+    } catch (error) {
+      this.edits.length = edits;
+      throw error;
+    }
+  }
+
+  moveBranch(node, target, placement) {
     if (node.heading) {
       if (!target.heading) throw new Error("Move heading branches next to other headings.");
       const endOf = item => Math.min(this.headingEnd(item),
@@ -468,15 +552,17 @@ class Document {
       const headings = new Map(this.nodes.filter(item => item.heading && item.line >= node.line && item.line < end)
         .map(item => [item.line, item]));
       if ([...headings.values()].some(item => item.level + widthChange > 6)) throw new Error("This move would exceed six heading levels.");
-      const destination = placement === "before" ? target.line :
-        placement === "after" ? endOf(target) : this.childLine(target);
+      const destination = placement === "before" ? target.line : placement === "after" ? endOf(target) :
+        target.children.find(item => item.heading)?.line ?? endOf(target);
       const rows = this.lines.slice(node.line, end).map((text, index) => {
         const heading = headings.get(node.line + index);
+        if (headings.get(node.line + index - 1)?.setext && widthChange) return null;
+        if (heading?.setext) return widthChange ? heading.indent + "#".repeat(heading.level + widthChange) +
+          " " + text.slice(heading.indent.length) : text;
         return heading ? heading.indent + "#".repeat(heading.level + widthChange) +
           text.slice(heading.indent.length + heading.level) : text;
-      });
-      this.relocate(node.line, end, destination, rows, true);
-      return;
+      }).filter(text => text !== null);
+      return this.relocate(node.line, end, destination, rows, true);
     }
     if (placement !== "child" && target.heading) throw new Error("A list item cannot be a sibling of a heading.");
     const start = node.line;
@@ -489,7 +575,7 @@ class Document {
       const indent = /^[ \t]*/.exec(text)[0];
       return " ".repeat(dest + width(indent) - base) + text.slice(indent.length);
     });
-    this.relocate(start, end, line, moved, target.heading);
+    return this.relocate(start, end, line, moved, target.heading);
   }
 
   relocate(start, end, line, rows, separate) {
@@ -497,9 +583,13 @@ class Document {
     if (line === start || line === end) {
       const hasEnding = this.offsets[end] > this.offsets[end - 1] + this.lines[end - 1].length;
       this.replace(this.offsets[start], this.offsets[end], rows.join(this.eol) + (hasEnding ? this.eol : ""));
+      return start;
     } else {
       this.replace(this.offsets[start], this.offsets[end], "");
-      this.insertAt(line, (separate && this.lines[line - 1]?.trim() ? this.eol : "") + rows.join(this.eol));
+      const blank = separate && this.lines[line - 1]?.trim();
+      const trailing = this.offsets[line] === this.source.length && /[\r\n]$/.test(this.source);
+      const inserted = this.insertAt(line, (blank ? this.eol : "") + rows.join(this.eol) + (trailing ? this.eol : ""));
+      return inserted + (blank ? 1 : 0) - (line > end ? end - start : 0);
     }
   }
 
@@ -523,6 +613,7 @@ function cellText(value) {
 }
 
 function commonAncestor(nodes) {
+  if (!nodes.length) return;
   const ancestors = node => {
     const chain = [];
     for (let current = node; current; current = current.parent) chain.unshift(current);
