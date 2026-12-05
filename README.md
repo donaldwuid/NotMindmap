@@ -10,7 +10,7 @@ Along with smooth everyday mind map editing, here’s what stands out.
 
 ## Standout features
 
-- **Focus and navigation.** Isolate a branch or read with a moving spotlight. The active node and its ancestors stay lit, so you can click any ancestor to return to that level. Read breadth-first or depth-first, search for a node, and step back or forward through your visits.
+- **Focus and navigation.** Isolate a branch or read with a moving spotlight. The active node, its ancestors, and the branches that connect them stay lit. Click any lit ancestor to return to that level. Read breadth-first or depth-first, search for a node, and step back or forward through your visits.
 - **Summaries.** Capture the takeaway from a branch or selection. A branch summary stays visible when the branch is folded.
 - **Labeled cross-links.** Explain how ideas in separate branches relate while keeping each idea in its place in the Markdown hierarchy.
 - **Boundaries.** Group related nodes and label what they have in common. The boundary follows its member nodes as the map lays them out.

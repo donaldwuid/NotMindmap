@@ -324,12 +324,15 @@
 }
 .nmm-surface { position: relative; width: 100%; height: 100%; }
 .nmm-stage { position: absolute; width: max-content; transform-origin: top left; }
-.nmm-node-focus .nmm-card[inert], .nmm-node-focus [inert] * { pointer-events: none; }
-.nmm-node-focus .nmm-card .nmm-node-actions,
-.nmm-node-focus :is(.nmm-table-grip, .nmm-image-handle, .nmm-sort, .nmm-table-tools) { visibility: hidden; }
-.nmm-node-focus .nmm-title { cursor: default; }
-.nmm-node-focus .nmm-focus-ancestor,
-.nmm-node-focus .nmm-focus-ancestor .nmm-title { cursor: pointer; }
+.nmm-focus-glow {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  opacity: calc(var(--nmm-focus-glow-strength, .055) * var(--nmm-focus-glow-progress, 0));
+}
+.theme-dark .nmm-focus-glow { --nmm-focus-glow-strength: .09; mix-blend-mode: plus-lighter; }
 .nmm-focus-nav {
   position: absolute;
   z-index: 6;
@@ -581,6 +584,13 @@
 .nmm-lines path { fill: none; }
 .nmm-lines .nmm-tip { fill: var(--nmm-arrow); }
 .nmm-branch-edge { stroke: var(--nmm-branch-stroke); stroke-width: var(--nmm-branch-width); }
+.nmm-focus-route-halo, .nmm-focus-route-line {
+  stroke: color-mix(in srgb, var(--nmm-branch-stroke) 60%, var(--text-accent));
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.nmm-focus-route-halo { stroke-width: 7; opacity: .14; }
+.nmm-focus-route-line { stroke-width: 2; }
 .nmm-arrow, .nmm-drag {
   stroke: var(--nmm-arrow);
   stroke-width: 1.6;

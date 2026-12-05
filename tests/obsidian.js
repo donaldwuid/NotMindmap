@@ -178,6 +178,13 @@
       const background = getComputedStyle(view.canvas).backgroundImage;
       const branchCard = card(view, "branch");
       const fill = getComputedStyle(branchCard).backgroundImage;
+      const originalEdge = view.branchEdges.get(view.doc.resolve("branch"));
+      const edgeStyle = edge => {
+        const { stroke, strokeWidth, visibility, opacity } = getComputedStyle(edge);
+        return [edge.getAttribute("class"), stroke, strokeWidth, visibility, opacity].join("|");
+      };
+      const normalEdgeStyle = edgeStyle(originalEdge);
+      const normalCardClass = branchCard.className;
       clickContext(title(view, "branch"), ...center(title(view, "branch")));
       (await menuItem("Focus Node")).click();
       await until(() => !view.focusNavigation.hidden, "Node focus did not open");
@@ -189,9 +196,16 @@
       const maskStyle = getComputedStyle(view.surface);
       check(maskStyle.maskImage.includes("linear-gradient(") && maskStyle.maskComposite.includes("intersect"),
         "The viewport mask did not use intersecting gradients");
+      const glow = view.focusMask.glow;
+      const glowStyle = getComputedStyle(glow);
+      check(glow.parentElement === view.canvas && !glow.hidden && glowStyle.backgroundImage.includes("radial-gradient") &&
+        ["screen", "plus-lighter"].includes(glowStyle.mixBlendMode) && glowStyle.pointerEvents === "none",
+        "The flashlight glow should blend from a separate, non-interactive canvas layer");
       check(card(view, "branch") === branchCard && !branchCard.inert && card(view, "other").inert &&
         getComputedStyle(view.surface).maskImage !== "none" && getComputedStyle(view.canvas).backgroundImage === background &&
-        getComputedStyle(branchCard).backgroundImage === fill, "Focus changed layout or colors, or left hidden nodes interactive");
+        getComputedStyle(branchCard).backgroundImage === fill && branchCard.className === normalCardClass &&
+        edgeStyle(view.branchEdges.get(view.doc.resolve("branch"))) === normalEdgeStyle,
+        "Focus changed source styles or left hidden nodes interactive");
       click("First child");
       check(view.nodeFocus.node.id === "child" && !card(view, "child").inert && !document.querySelector(".menu-item"),
         "First child did not open directly through its fold");
@@ -201,6 +215,7 @@
         check(flight?.duration > 0, "The spotlight did not start moving");
         // Sample halfway through the flight independently of the renderer frame rate.
         const start = flight.start;
+        const initialGlow = glow.style.backgroundImage;
         flight.start = performance.now() - flight.duration / 2;
         mask.sync();
         flight.start = start;
@@ -209,6 +224,7 @@
         const targetX = card(view, "child").getBoundingClientRect().left - view.surface.getBoundingClientRect().left;
         check(mask.flight && mask.bounds.x > originX && mask.bounds.x < targetX,
           "The spotlight skipped its intermediate position");
+        check(glow.style.backgroundImage !== initialGlow, "The glow did not follow the moving beam");
       }
       key(title(view, "child"), "ArrowDown");
       check(view.nodeFocus.node.id === "peer" && card(view, "child").inert, "Down did not visit the next sibling");
@@ -217,14 +233,20 @@
       check(view.nodeFocus.node.id === "detail", "W and D did not visit the previous sibling and first child");
       key(title(view, "detail"), "ArrowLeft");
       check(view.nodeFocus.node.id === "child", "Left did not visit the parent");
-      const lit = id => card(view, id).classList.contains("nmm-focus-ancestor") && !card(view, id).inert;
+      const lit = id => view.focusAncestorCards.has(card(view, id)) && !card(view, id).inert;
+      const route = [...view.focusRoute.querySelectorAll(".nmm-focus-route-line")].map(path => path.getAttribute("d"));
+      check(route.length === 2 && ["branch", "child"].every(id =>
+        route.includes(view.branchEdges.get(view.doc.resolve(id)).getAttribute("d"))) &&
+        ["branch", "child", "peer"].every(id => edgeStyle(view.branchEdges.get(view.doc.resolve(id))) === normalEdgeStyle),
+        "Only the original parent-child curves along the focus path should light up");
       check(lit("branch") && lit("root") && card(view, "peer").inert &&
         (getComputedStyle(view.surface).maskImage.match(/radial-gradient/g) || []).length === 2 &&
         !view.focusNavigation.querySelector("[aria-label=\"Ancestor path\"]"),
         "Focus did not light exactly the clickable ancestors or still showed the path");
       title(view, "root").click();
       check(view.nodeFocus.node.id === "root" && card(view, "branch").inert && card(view, "child").inert &&
-        !getComputedStyle(view.surface).maskImage.includes("radial-gradient") && !view.focusMask.flight,
+        !getComputedStyle(view.surface).maskImage.includes("radial-gradient") && !view.focusMask.flight &&
+        !view.focusRoute.childElementCount,
         "Clicking the root did not extinguish its descendants");
       click("Step Back");
       check(view.nodeFocus.node.id === "child" && lit("root") && lit("branch"),
@@ -242,7 +264,7 @@
       click("Step Back");
       check(view.nodeFocus.node.id === "root", "History did not restore the node visited before search");
       click("Exit Focus");
-      await until(() => getComputedStyle(view.surface).maskImage === "none", "Exit left the content masked");
+      await until(() => getComputedStyle(view.surface).maskImage === "none" && glow.hidden, "Exit left the mask or glow active");
       check(view.focusNavigation.hidden && !card(view, "other").inert && !card(view, "child") &&
         view.selected.has(view.doc.resolve("branch")) && view.pan.x === saved.pan.x && view.pan.y === saved.pan.y &&
         view.zoom === saved.zoom && await read() === source, "Exit did not restore the original map or changed Markdown");
