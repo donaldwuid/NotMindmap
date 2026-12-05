@@ -168,11 +168,12 @@
       const hasItem = label => [...document.querySelectorAll(".menu-item")].some(item => item.textContent.trim() === label);
       const context = id => clickContext(title(view, id), ...center(title(view, id)));
       const arrowLayer = view.toolbar.querySelector(".nmm-arrow-layer");
-      const groups = [...view.toolbar.querySelectorAll(":scope > .nmm-tool-group")]
+      const groups = [...view.toolbar.querySelectorAll(".nmm-tool-group")]
         .map(group => [...group.querySelectorAll("button:not([hidden])")].map(button => button.getAttribute("aria-label")));
       check(view.toolbar.firstElementChild.matches(".nmm-markdown-button") &&
-        JSON.stringify(groups.slice(0, 7)) === JSON.stringify([
-          ["Undo", "Redo"], ["Find nodes"], ["Collapse all", "Expand all"], [arrowLayer.getAttribute("aria-label")],
+        JSON.stringify(groups.slice(0, 8)) === JSON.stringify([
+          ["Undo", "Redo"], ["Add child", "Add sibling below", "Add sibling above"], ["Collapse all", "Expand all"],
+          ["Find nodes"], [arrowLayer.getAttribute("aria-label")],
           ["Focus branch"], ["Recenter map"], ["Zoom out", "Reset zoom", "Zoom in"],
         ]), "The toolbar controls were reordered or their groups changed");
       check(arrowLayer.getAttribute("aria-pressed") === "false", "The arrow toggle had the wrong initial state");
@@ -475,11 +476,11 @@
       await tab.setViewState({ type: "markdown", state: { file: file.path }, active: true });
       await workspace.revealLeaf(tab);
       tab.containerEl.querySelector('.view-header [aria-label="More options"]').click();
-      const entry = await menuItem("NotMindmap · Enter mind map mode");
-      const items = [...entry.parentElement.children].map(el => el.textContent.trim());
+      const entry = await menuItem("Mindmap Mode (by NotMindmap)");
+      const items = [...entry.closest(".menu").querySelectorAll(".menu-item, .menu-separator")].map(el => el.textContent.trim());
       const index = items.indexOf(entry.textContent.trim());
-      check(index >= 0 && items.slice(index + 1, index + 3).includes("Reading view"),
-        "The mind map command is separated from the native view modes");
+      check(items[index - 1] === "" && items[index - 2] === "Source mode" && items[index - 3] === "Reading view" &&
+        items[index + 1] === "", "The mind map command is not in its own group below the native view modes: " + items.slice(0, 10).join(" | "));
       entry.click();
       await until(() => tab.view.getViewType() === "notmindmap" && tab.view.doc, "The view mode command did not open the map");
       tab.view.toolbar.querySelector(".nmm-markdown-button").click();
@@ -497,7 +498,7 @@
       try {
         await tab.setViewState({ type: "empty", active: true });
         const { view, read } = await open("mobile editing", "# Root ^root\n\n- Branch ^branch\n  - Existing child ^child\n");
-        const button = label => view.tree.querySelector('.nmm-selected button[aria-label="' + label + '"]:not([hidden])');
+        const button = label => view.toolbar.querySelector('button[aria-label="' + label + '"]');
         const within = (el, frame) => {
           const box = el.getBoundingClientRect();
           const bounds = frame.getBoundingClientRect();
@@ -510,15 +511,21 @@
           "The mobile map did not open on the root");
         view.showNodeInViewport(view.doc.resolve("branch"), false);
         title(view, "branch").click();
-        const add = button("Add child");
-        const above = button("Add sibling above");
-        const below = button("Add sibling below");
-        check(above.getBoundingClientRect().bottom < add.getBoundingClientRect().top &&
-          add.getBoundingClientRect().bottom < below.getBoundingClientRect().top &&
-          add.getBoundingClientRect().right < card(view, "child").getBoundingClientRect().left &&
-          document.elementFromPoint(...center(add)) === add, "The phone add buttons overlap or are covered: " +
-            JSON.stringify({ add: add.getBoundingClientRect(), above: above.getBoundingClientRect(), below: below.getBoundingClientRect(),
-              child: card(view, "child").getBoundingClientRect(), hit: document.elementFromPoint(...center(add))?.className }));
+        const quickAdds = card(view, "branch").querySelectorAll(".nmm-selected-action:not([hidden])");
+        check(quickAdds.length === 1 && quickAdds[0].getAttribute("aria-label") === "Add child" &&
+          document.elementFromPoint(...center(quickAdds[0])) === quickAdds[0], "The node does not have one usable add button");
+        const controls = ["Undo", "Redo", "Add child", "Add sibling below", "Add sibling above", "More map controls"].map(button);
+        check(controls.every(el => Math.abs(el.getBoundingClientRect().top - controls[0].getBoundingClientRect().top) < 1),
+          "Primary controls did not fit on one line at phone width: " + JSON.stringify({
+            width: view.toolbar.clientWidth, controls: controls.map(el => [el.getAttribute("aria-label"), el.offsetWidth, el.offsetTop]),
+          }));
+        const more = button("More map controls");
+        check(!button("Collapse all").getBoundingClientRect().width, "Secondary controls are visible before opening More");
+        const canvasTop = view.canvas.getBoundingClientRect().top;
+        more.click();
+        check(button("Collapse all").getBoundingClientRect().width > 0 &&
+          view.canvas.getBoundingClientRect().top === canvasTop, "More controls did not open as an overlay");
+        more.click();
         const menuEntry = await hold(title(view, "branch"), "Move node");
         const labels = [...menuEntry.closest(".menu").querySelectorAll(".menu-item")].map(el => el.textContent.trim());
         const order = ["Move node", "Add child", "Add sibling…", "Cut", "Copy"].map(label => labels.indexOf(label));
@@ -526,8 +533,17 @@
         key(document.activeElement, "Escape");
         for (const [action, text] of [["Add child", "Mobile child"], ["Add sibling above", "Above"], ["Add sibling below", "Below"]]) {
           title(view, "branch").click();
+          key(title(view, "branch"), "F2");
+          const previous = document.activeElement;
+          check(previous.matches(".nmm-inline-edit"), "Could not open the origin editor");
+          previous.value = "Branch " + text;
+          const down = touch(button(action), "pointerdown", ...center(button(action)));
+          check(down === false && document.activeElement === previous, "Toolbar pointer down blurred the origin editor");
           button(action).click();
-          const input = await until(() => view.tree.querySelector(".nmm-inline-edit"), "No editor after " + action);
+          const input = await until(() => {
+            const editor = view.tree.querySelector(".nmm-inline-edit");
+            return editor !== previous && editor;
+          }, "No new editor after " + action);
           check(input === document.activeElement && within(input, view.canvas) && !view.tree.querySelector(".nmm-touch-edit"),
             "The new editor is offscreen or has an extra toolbar");
           input.value = text;
@@ -538,10 +554,10 @@
           await view.pending;
         }
         const source = await read();
-        check(/- Above\r?\n- Branch \^branch\r?\n  - Mobile child\r?\n  - Existing child \^child\r?\n- Below/.test(source),
-          "The mobile add buttons did not write a child and both sibling placements");
+        check(/- Above\r?\n- Branch Below \^branch\r?\n  - Mobile child\r?\n  - Existing child \^child\r?\n- Below/.test(source),
+          "The toolbar did not save the edited text and add the child and siblings: " + source);
         const text = title(view, "branch").querySelector(".nmm-node-text");
-        await until(() => text.textContent.trim() === "Branch", "Node text did not render");
+        await until(() => text.textContent.trim() === "Branch Below", "Node text did not render");
         for (let tap = 0; tap < 2; tap++) {
           touch(text, "pointerdown", ...center(text));
           touch(text, "pointerup", ...center(text));

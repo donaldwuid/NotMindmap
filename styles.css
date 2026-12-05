@@ -21,6 +21,8 @@
   font-family: var(--nmm-font);
 }
 .nmm-toolbar {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 6px 10px;
@@ -50,6 +52,34 @@
   white-space: nowrap;
 }
 .nmm-toolbar button[hidden], .nmm-status:empty { display: none; }
+.nmm-extra-tools { display: flex; align-items: center; gap: inherit; }
+.nmm-toolbar .nmm-more-tools { display: none; }
+@container (max-width: 860px) {
+  .nmm-toolbar .nmm-more-tools { display: inline-flex; }
+  .nmm-toolbar .nmm-extra-tools:not(.nmm-extra-open) { display: none; }
+}
+.nmm-touch .nmm-toolbar .nmm-more-tools { display: inline-flex; }
+.nmm-touch .nmm-extra-tools:not(.nmm-extra-open) { display: none; }
+.nmm-toolbar .nmm-extra-open {
+  position: absolute;
+  inset: calc(100% + 4px) 4px auto;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  padding: 4px;
+  border: 1px solid var(--nmm-border);
+  border-radius: 8px;
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+}
+@container (min-width: 861px) {
+  .nmm:not(.nmm-touch) .nmm-toolbar .nmm-extra-open {
+    position: static;
+    flex-wrap: nowrap;
+    padding: 0;
+    border: none;
+    box-shadow: none;
+  }
+}
 .nmm-boundary-hint { color: var(--text-muted); font-size: var(--font-ui-small); }
 .nmm-toolbar button:not(:disabled):hover { background: var(--background-modifier-hover); }
 .nmm-toolbar .nmm-markdown-button.nmm-icon-button {
@@ -71,9 +101,12 @@
 .nmm-toolbar svg { width: 15px; height: 15px; }
 .nmm-toolbar-icon { display: inline-flex; }
 .nmm-touch-hint:empty { display: none; }
-.nmm-touch .nmm-toolbar { padding: 4px 6px; gap: 4px; }
-.nmm-touch .nmm-tool-group { padding-inline-start: 4px; gap: 0; }
+.nmm-touch .nmm-toolbar { padding: 4px; gap: 2px; }
+.nmm-touch .nmm-tool-group { padding-inline-start: 2px; gap: 0; }
 .nmm-touch .nmm-toolbar button { min-width: 44px; height: 44px; }
+@container (max-width: 335px) {
+  .nmm-touch .nmm-toolbar button { min-width: 40px; }
+}
 .nmm-touch .nmm-touch-hint { font-size: var(--font-ui-small); color: var(--text-muted); }
 .nmm-touch .nmm-markdown-button svg { width: 21px; height: 21px; }
 .nmm-touch .nmm-branch { column-gap: 72px; }
@@ -83,8 +116,6 @@
 .nmm-touch .nmm-node-actions { width: 70px; height: 32px; padding-inline-start: 3px; pointer-events: none; }
 .nmm-touch .nmm-node-actions button { min-width: 32px; height: 32px; }
 .nmm-touch .nmm-node-actions .nmm-selected-action { position: absolute; left: 36px; top: 0; font-size: 17px; }
-.nmm-touch .nmm-node-actions .nmm-add-before { top: -35px; }
-.nmm-touch .nmm-node-actions .nmm-add-after { top: 35px; }
 .nmm-touch .nmm-card:has(.nmm-inline-edit) .nmm-node-actions { visibility: hidden; }
 .nmm-touch .nmm-title .nmm-inline-edit { font-size: max(16px, 1em); }
 .nmm-touch .nmm-card:not(.nmm-selected) .nmm-hover-fold { visibility: hidden; }
