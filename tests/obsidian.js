@@ -193,16 +193,25 @@
       check(up.top < down.top && Math.abs(up.x - down.x) < 1 &&
         Math.abs(left.y - down.y) < 1 && Math.abs(right.y - down.y) < 1 && left.x < down.x && down.x < right.x,
         "Desktop direction buttons did not match the keyboard layout");
-      const maskStyle = getComputedStyle(view.surface);
-      check(maskStyle.maskImage.includes("linear-gradient(") && maskStyle.maskComposite.includes("intersect"),
-        "The viewport mask did not use intersecting gradients");
-      const glow = view.focusMask.glow;
-      const glowStyle = getComputedStyle(glow);
-      check(glow.parentElement === view.canvas && !glow.hidden && glowStyle.backgroundImage.includes("radial-gradient") &&
-        ["screen", "plus-lighter"].includes(glowStyle.mixBlendMode) && glowStyle.pointerEvents === "none",
-        "The flashlight glow should blend from a separate, non-interactive canvas layer");
+      const lighting = view.focusLight;
+      const layer = lighting.layer;
+      const lightStyle = getComputedStyle(layer);
+      check(layer.parentElement === view.canvas && !layer.hidden && lightStyle.mixBlendMode === "multiply" &&
+        lightStyle.opacity === "1" && lightStyle.pointerEvents === "none" &&
+        lighting.context.getContextAttributes().alpha === false,
+        "The flashlight should multiply through an independent, opaque light layer");
+      const sample = (x, y) => {
+        const surface = view.surface.getBoundingClientRect();
+        return [...lighting.context.getImageData(Math.floor(x * layer.width / surface.width),
+          Math.floor(y * layer.height / surface.height), 1, 1).data];
+      };
+      await until(() => !lighting.fading && !view.cameraPan, "The light did not settle");
+      const beam = lighting.bounds;
+      check(sample(beam.x + beam.width / 2, beam.y + beam.height / 2).join(",") === "255,255,255,255" &&
+        sample(view.surface.clientWidth - 2, view.surface.clientHeight - 2).join(",") === "0,0,0,255",
+        "The beam should be white on the active card and fully black away from the lights");
       check(card(view, "branch") === branchCard && !branchCard.inert && card(view, "other").inert &&
-        getComputedStyle(view.surface).maskImage !== "none" && getComputedStyle(view.canvas).backgroundImage === background &&
+        getComputedStyle(view.surface).maskImage === "none" && getComputedStyle(view.canvas).backgroundImage === background &&
         getComputedStyle(branchCard).backgroundImage === fill && branchCard.className === normalCardClass &&
         edgeStyle(view.branchEdges.get(view.doc.resolve("branch"))) === normalEdgeStyle,
         "Focus changed source styles or left hidden nodes interactive");
@@ -210,12 +219,11 @@
       check(view.nodeFocus.node.id === "child" && !card(view, "child").inert && !document.querySelector(".menu-item"),
         "First child did not open directly through its fold");
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        const mask = view.focusMask;
+        const mask = view.focusLight;
         const flight = mask.flight;
         check(flight?.duration > 0, "The spotlight did not start moving");
         // Sample halfway through the flight independently of the renderer frame rate.
         const start = flight.start;
-        const initialGlow = glow.style.backgroundImage;
         flight.start = performance.now() - flight.duration / 2;
         mask.sync();
         flight.start = start;
@@ -224,7 +232,6 @@
         const targetX = card(view, "child").getBoundingClientRect().left - view.surface.getBoundingClientRect().left;
         check(mask.flight && mask.bounds.x > originX && mask.bounds.x < targetX,
           "The spotlight skipped its intermediate position");
-        check(glow.style.backgroundImage !== initialGlow, "The glow did not follow the moving beam");
       }
       key(title(view, "child"), "ArrowDown");
       check(view.nodeFocus.node.id === "peer" && card(view, "child").inert, "Down did not visit the next sibling");
@@ -234,19 +241,16 @@
       key(title(view, "detail"), "ArrowLeft");
       check(view.nodeFocus.node.id === "child", "Left did not visit the parent");
       const lit = id => view.focusAncestorCards.has(card(view, id)) && !card(view, id).inert;
-      const route = [...view.focusRoute.querySelectorAll(".nmm-focus-route-line")].map(path => path.getAttribute("d"));
-      check(route.length === 2 && ["branch", "child"].every(id =>
-        route.includes(view.branchEdges.get(view.doc.resolve(id)).getAttribute("d"))) &&
+      check(lighting.paths.length === 2 &&
         ["branch", "child", "peer"].every(id => edgeStyle(view.branchEdges.get(view.doc.resolve(id))) === normalEdgeStyle),
         "Only the original parent-child curves along the focus path should light up");
       check(lit("branch") && lit("root") && card(view, "peer").inert &&
-        (getComputedStyle(view.surface).maskImage.match(/radial-gradient/g) || []).length === 2 &&
+        lighting.ancestors.length === 2 &&
         !view.focusNavigation.querySelector("[aria-label=\"Ancestor path\"]"),
         "Focus did not light exactly the clickable ancestors or still showed the path");
       title(view, "root").click();
       check(view.nodeFocus.node.id === "root" && card(view, "branch").inert && card(view, "child").inert &&
-        !getComputedStyle(view.surface).maskImage.includes("radial-gradient") && !view.focusMask.flight &&
-        !view.focusRoute.childElementCount,
+        !lighting.ancestors.length && !lighting.flight && !lighting.paths.length,
         "Clicking the root did not extinguish its descendants");
       click("Step Back");
       check(view.nodeFocus.node.id === "child" && lit("root") && lit("branch"),
@@ -264,7 +268,7 @@
       click("Step Back");
       check(view.nodeFocus.node.id === "root", "History did not restore the node visited before search");
       click("Exit Focus");
-      await until(() => getComputedStyle(view.surface).maskImage === "none" && glow.hidden, "Exit left the mask or glow active");
+      await until(() => layer.hidden, "Exit left the lighting active");
       check(view.focusNavigation.hidden && !card(view, "other").inert && !card(view, "child") &&
         view.selected.has(view.doc.resolve("branch")) && view.pan.x === saved.pan.x && view.pan.y === saved.pan.y &&
         view.zoom === saved.zoom && await read() === source, "Exit did not restore the original map or changed Markdown");
@@ -303,7 +307,7 @@
       };
       check(view.stepBack.disabled && view.focusOrderLabel.textContent === "Breadth-first", "Focus did not start breadth-first");
       stepTo("a", "Space did not visit the first child");
-      const short = view.focusMask.flight?.duration;
+      const short = view.focusLight.flight?.duration;
       stepTo("b", "Space did not finish the current level before descending");
       stepTo("a1", "Breadth-first did not continue at the next level");
       press(" ", { shiftKey: true });
@@ -321,14 +325,14 @@
       stepTo("a11", "Breadth-first missed the last level");
       check(view.stepForward.disabled && await read() === source, "End of reading or Markdown was incorrect");
       if (short) {
-        await until(() => !view.focusMask.flight, "The spotlight did not settle");
-        const start = view.focusMask.position();
+        await until(() => !view.focusLight.flight, "The spotlight did not settle");
+        const start = view.focusLight.position();
         const peer = card(view, "b1").getBoundingClientRect();
         const surface = view.surface.getBoundingClientRect();
         const distance = Math.hypot(peer.x - surface.x + peer.width / 2 - start.x - start.width / 2,
           peer.y - surface.y + peer.height / 2 - start.y - start.height / 2);
         view.visitFocusNode(view.doc.resolve("b1"));
-        check(Math.abs(distance / view.focusMask.flight.duration - .65) < .02,
+        check(Math.abs(distance / view.focusLight.flight.duration - .65) < .02,
           "The spotlight's duration was not proportional to travel distance");
       }
       view.exitFocus();
@@ -689,11 +693,11 @@
         const focusItem = await hold(title(view, "root"), "Focus Node");
         focusItem.click();
         await until(() => !view.focusNavigation.hidden, "Phone-width focus did not open");
-        await until(() => !view.focusMask.fading, "The phone-width spotlight did not settle");
+        await until(() => !view.focusLight.fading, "The phone-width spotlight did not settle");
         check(view.focusNavigation.getBoundingClientRect().bottom <= nativeBar.getBoundingClientRect().top - 11,
           "The focus controls overlap Obsidian’s bottom bar");
-        check(getComputedStyle(view.surface).maskImage.includes("rgba(0, 0, 0, 0)"),
-          "The focus mask did not hide surrounding content on mobile");
+        check(!view.focusLight.layer.hidden && getComputedStyle(view.focusLight.layer).mixBlendMode === "multiply",
+          "The opaque lighting layer was not active at phone width");
         nativeBar.remove();
         const focusControl = label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]');
         const firstChild = focusControl("First child");
@@ -711,7 +715,7 @@
         check(view.nodeFocus.node.id === "root" && card(view, "branch").inert,
           "Tapping the lit ancestor did not return to the root");
         focusControl("Exit Focus").click();
-        await until(() => getComputedStyle(view.surface).maskImage === "none", "Phone-width focus did not exit");
+        await until(() => view.focusLight.layer.hidden, "Phone-width focus did not exit");
         view.showNodeInViewport(view.doc.resolve("branch"), false);
         title(view, "branch").click();
         const quickAdds = card(view, "branch").querySelectorAll(".nmm-selected-action:not([hidden])");

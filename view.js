@@ -224,14 +224,8 @@ class MindMapView extends FileView {
     });
     this.surface = this.canvas.createDiv("nmm-surface");
     this.stage = this.surface.createDiv("nmm-stage");
-    const focusLines = this.canvas.ownerDocument.createElementNS(SVG, "svg");
-    focusLines.classList.add("nmm-lines", "nmm-focus-lines");
-    focusLines.setAttribute("aria-hidden", "true");
-    this.canvas.insertBefore(focusLines, this.surface);
-    this.focusRoute = this.canvas.ownerDocument.createElementNS(SVG, "g");
-    focusLines.append(this.focusRoute);
-    const glow = this.canvas.createDiv({ cls: "nmm-focus-glow", attr: { hidden: true, "aria-hidden": "true" } });
-    this.focusMask = new NodeFocusMask(this.surface, this.stage, this.focusRoute, glow);
+    const lightLayer = this.canvas.createEl("canvas", { cls: "nmm-focus-light", attr: { hidden: true, "aria-hidden": "true" } });
+    this.focusLight = new NodeFocusLight(this.surface, this.stage, lightLayer);
     this.createFocusNavigation();
     const overlay = this.canvas.createDiv("nmm-canvas-tools");
     overlay.addEventListener("pointerdown", event => event.stopPropagation());
@@ -496,7 +490,7 @@ class MindMapView extends FileView {
     this.initialRootPending = false;
     this.nodeFocus = null;
     this.setFocusCard(null);
-    this.focusMask.clear();
+    this.focusLight.clear();
     this.updateFocusNavigation();
     this.updateSearchBack();
     this.updateFocusButton();
@@ -514,7 +508,7 @@ class MindMapView extends FileView {
   }
 
   async onClose() {
-    this.focusMask.clear();
+    this.focusLight.clear();
     this.closeReference();
     this.stopCameraPan();
     this.clearArrowHover();
@@ -1359,7 +1353,7 @@ class MindMapView extends FileView {
     this.nodeFocus = null;
     this.setFocusCard(null);
     // Keep the outgoing opening in screen coordinates while the original layout returns.
-    this.focusMask.reveal();
+    this.focusLight.reveal();
     this.restoreViewState({ ...returnView, collapsed: [...this.collapsed, ...unfolded] });
     if (!unfolded.size && this.zoom === returnView.zoom) {
       const target = { ...this.pan };
@@ -1524,7 +1518,7 @@ class MindMapView extends FileView {
       depthFirst: false, history: [node], index: 0,
     };
     this.setFocusCard(this.cards.get(node));
-    this.focusMask.enter(this.cards.get(node));
+    this.focusLight.enter(this.cards.get(node));
     this.cards.get(node).querySelector(".nmm-title").focus({ preventScroll: true });
     this.updateFocusNavigation();
     this.collapseAllButton.disabled = this.expandAllButton.disabled = true;
@@ -1540,7 +1534,7 @@ class MindMapView extends FileView {
     this.closeReference();
     const prior = state.node;
     const previous = this.cards.get(prior);
-    const from = this.focusMask.position();
+    const from = this.focusLight.position();
     if (historyIndex === undefined) {
       state.history.splice(state.index + 1, state.history.length, node);
       state.index++;
@@ -1554,7 +1548,7 @@ class MindMapView extends FileView {
     }
     const card = this.cards.get(node);
     this.setFocusCard(card);
-    const duration = this.focusMask.move(card, returningToAncestor ? null : from);
+    const duration = this.focusLight.move(card, returningToAncestor ? null : from);
     if (!this.focusNavigation.contains(this.canvas.ownerDocument.activeElement)) {
       card.querySelector(".nmm-title").focus({ preventScroll: true });
     }
@@ -1570,7 +1564,7 @@ class MindMapView extends FileView {
         if (card && card !== active) this.focusAncestorCards.set(card, node);
       }
     }
-    this.focusMask.ancestors = [...this.focusAncestorCards.keys()];
+    this.focusLight.ancestors = [...this.focusAncestorCards.keys()];
     this.updateFocusRoute();
     for (const card of this.cards.values()) {
       const ancestor = this.focusAncestorCards.has(card);
@@ -1586,21 +1580,18 @@ class MindMapView extends FileView {
   updateFocusRoute() {
     const routeNodes = new Set(this.focusAncestorCards.values());
     if (this.nodeFocus) routeNodes.add(this.nodeFocus.node);
-    this.focusRoute.replaceChildren();
+    this.focusLight.paths = [];
+    const Path = this.canvas.ownerDocument.defaultView.Path2D;
     for (const [node, edge] of this.branchEdges ?? []) {
-      const lit = routeNodes.has(node) && routeNodes.has(node.parent);
-      if (!lit) continue;
-      const halo = edge.cloneNode();
-      halo.setAttribute("class", "nmm-focus-route-halo");
-      const line = edge.cloneNode();
-      line.setAttribute("class", "nmm-focus-route-line");
-      this.focusRoute.append(halo, line);
+      if (routeNodes.has(node) && routeNodes.has(node.parent)) {
+        this.focusLight.paths.push(new Path(edge.getAttribute("d")));
+      }
     }
   }
 
-  syncFocusMask() {
-    this.focusMask.zoom = this.zoom;
-    this.focusMask.sync(Boolean(this.cameraPan));
+  syncFocusLight() {
+    this.focusLight.zoom = this.zoom;
+    this.focusLight.sync(Boolean(this.cameraPan));
   }
 
   unfoldPathTo(node, unfolded) {
@@ -1767,10 +1758,10 @@ class MindMapView extends FileView {
     const timer = setTimeout(() => {
       animation.cancel();
       this.cameraPan = null;
-      this.syncFocusMask();
+      this.syncFocusLight();
     }, duration + 25);
     this.cameraPan = { animation, timer };
-    this.syncFocusMask();
+    this.syncFocusLight();
   }
 
   animateFeedback(element, frames, duration) {
@@ -1872,7 +1863,7 @@ class MindMapView extends FileView {
       if (!state.node) {
         this.nodeFocus = null;
         this.setFocusCard(null);
-        this.focusMask.clear();
+        this.focusLight.clear();
         for (const key of unfolded) this.collapsed.add(key);
         this.pan = { ...state.returnView.pan };
         this.zoom = state.returnView.zoom;
@@ -1950,7 +1941,7 @@ class MindMapView extends FileView {
     if (this.nodeFocus) {
       const activeCard = this.cards.get(this.nodeFocus.node);
       this.setFocusCard(activeCard);
-      this.focusMask.setCard(activeCard);
+      this.focusLight.setCard(activeCard);
     }
     if (anchor && position) this.keepPosition(follow(anchor), position);
     this.draw();
@@ -3448,7 +3439,7 @@ class MindMapView extends FileView {
       this.pan = { x: anchor.x - box.left * this.zoom, y: anchor.y - box.top * this.zoom };
     }
     this.stage.style.transform = "translate(" + this.pan.x + "px, " + this.pan.y + "px) scale(" + this.zoom + ")";
-    this.syncFocusMask();
+    this.syncFocusLight();
   }
 
   requestDraw() {
@@ -3840,28 +3831,27 @@ class MindMapView extends FileView {
     }
     if (!this.arrowPaths.has(this.selectedArrow)) this.selectedArrow = null;
     this.arrowPaths.get(focusedArrow)?.hit.focus({ preventScroll: true });
-    if (this.nodeFocus) this.updateFocusRoute();
+    if (this.nodeFocus) {
+      this.updateFocusRoute();
+      this.syncFocusLight();
+    }
     this.updateArrowHighlights();
     this.drawDrag?.();
     this.drawDrop();
   }
 }
 
-// A viewport-sized mask keeps the fade width constant as the stage pans and zooms.
-class NodeFocusMask {
-  constructor(surface, stage, route, glow) {
+// Composite an opaque illumination map over the canvas. White preserves the original pixels.
+class NodeFocusLight {
+  constructor(surface, stage, layer) {
     this.surface = surface;
-    this.route = route;
-    this.glow = glow;
-    this.zoom = 1;
     this.stage = stage;
+    this.layer = layer;
     this.window = surface.ownerDocument.defaultView;
-    const standard = this.window.CSS.supports("mask-composite", "intersect");
-    this.imageProperty = standard ? "mask-image" : "-webkit-mask-image";
-    this.compositeProperty = standard ? "mask-composite" : "-webkit-mask-composite";
-    this.intersect = standard ? "intersect" : "source-in";
-    this.add = standard ? "add" : "source-over";
+    this.context = layer.getContext("2d", { alpha: false });
+    this.zoom = 1;
     this.ancestors = [];
+    this.paths = [];
   }
 
   enter(card) {
@@ -3939,50 +3929,69 @@ class NodeFocusMask {
         if (to === 1) return this.clear();
       }
     }
-    if (this.card) {
-      const stage = this.stage.getBoundingClientRect();
-      this.route.setAttribute("transform", "translate(" + (stage.x - surface.x) + " " +
-        (stage.y - surface.y) + ") scale(" + this.zoom + ")");
-    }
-    const spread = Math.max(68, Math.min(156, Math.min(surface.width, surface.height) * .28));
-    const x = target.x + target.width / 2, y = target.y + target.height / 2;
-    const rx = target.width / 2 + spread * .66, ry = target.height / 2 + spread * .66;
-    this.glow.style.backgroundImage = "radial-gradient(ellipse " + rx + "px " + ry + "px at " + x + "px " + y +
-      "px, rgb(255 250 238) 0%, rgb(255 250 238 / .55) 36%, rgb(255 250 238 / .13) 72%, transparent 100%)";
-    this.glow.style.setProperty("--nmm-focus-glow-progress", String(1 - this.ambient));
-    this.glow.hidden = false;
-    const profile = [[0, 1], [.24, .84], [.53, .42], [.8, .10], [1, 0]];
-    const falloff = (start, length, unit, ambient = 0) => profile.map(([offset, opacity]) => {
-      const alpha = ambient + (1 - ambient) * opacity;
-      return "rgba(0, 0, 0, " + alpha.toFixed(3) + ") " + (start + length * offset) + unit;
-    });
-    // Intersect two axis gradients so even the corners of a wide or tall card stay lit.
-    const gradient = (direction, origin, size) => {
-      const start = origin - 4, end = origin + size + 4;
-      const stops = [...falloff(start, -spread, "px", this.ambient).reverse(),
-        ...falloff(end, spread, "px", this.ambient)];
-      return "linear-gradient(" + direction + ", " + stops.join(", ") + ")";
-    };
-    // Add stationary ancestor lights over the intersecting gradients of the moving beam.
-    const lights = this.ancestors.map(element => {
-      const box = element.getBoundingClientRect();
-      const rx = (box.width / 2 + 4) * Math.SQRT2;
-      const ry = (box.height / 2 + 4) * Math.SQRT2;
-      const halo = 1 + spread * .72 / Math.max(rx, ry);
-      const x = box.left - surface.left + box.width / 2;
-      const y = box.top - surface.top + box.height / 2;
-      const inner = 100 / halo;
-      return "radial-gradient(ellipse " + rx * halo + "px " + ry * halo + "px at " + x + "px " + y +
-        "px, " + falloff(inner, 100 - inner, "%").join(", ") + ")";
-    });
-    this.surface.style.setProperty(this.imageProperty, [...lights,
-      gradient("to right", target.x, target.width), gradient("to bottom", target.y, target.height)].join(", "));
-    this.surface.style.setProperty(this.compositeProperty,
-      [...lights.map(() => this.add), this.intersect, this.add].join(", "));
+    this.paint(surface, target);
     if ((this.flight || this.fading || this.followCamera) && !this.frame) this.frame = this.window.requestAnimationFrame(() => {
       this.frame = 0;
       this.sync();
     });
+  }
+
+  paint(surface, target) {
+    const { context, layer } = this;
+    if (!context || !surface.width || !surface.height) return;
+    const scale = Math.min(2, this.window.devicePixelRatio || 1);
+    const width = Math.ceil(surface.width * scale), height = Math.ceil(surface.height * scale);
+    if (layer.width !== width) layer.width = width;
+    if (layer.height !== height) layer.height = height;
+    context.setTransform(width / surface.width, 0, 0, height / surface.height, 0, 0);
+    const gray = value => {
+      const channel = Math.round(255 * (this.ambient + (1 - this.ambient) * value));
+      return "rgb(" + channel + " " + channel + " " + channel + ")";
+    };
+    context.globalCompositeOperation = "source-over";
+    context.fillStyle = gray(0);
+    context.fillRect(0, 0, surface.width, surface.height);
+    context.globalCompositeOperation = "lighten";
+    const spread = Math.max(28, Math.min(76, Math.min(surface.width, surface.height) * .13));
+    const spotlight = (box, reach) => {
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      const rx = Math.max(1, (box.width / 2 + 2) * Math.SQRT2);
+      const ry = Math.max(1, (box.height / 2 + 2) * Math.SQRT2);
+      const outerX = rx + reach, outerY = ry + reach;
+      const inner = Math.max(rx / outerX, ry / outerY);
+      context.save();
+      context.translate(x, y);
+      context.scale(outerX, outerY);
+      const beam = context.createRadialGradient(0, 0, inner, 0, 0, 1);
+      beam.addColorStop(0, gray(1));
+      beam.addColorStop(.24, gray(.87));
+      beam.addColorStop(.55, gray(.28));
+      beam.addColorStop(.83, gray(.04));
+      beam.addColorStop(1, gray(0));
+      context.fillStyle = beam;
+      context.fillRect(-1, -1, 2, 2);
+      context.restore();
+    };
+    for (const ancestor of this.ancestors) {
+      const box = ancestor.getBoundingClientRect();
+      spotlight({ x: box.left - surface.left, y: box.top - surface.top, width: box.width, height: box.height }, spread * .65);
+    }
+    spotlight(target, spread);
+    if (this.paths.length) {
+      const stage = this.stage.getBoundingClientRect();
+      context.save();
+      context.translate(stage.left - surface.left, stage.top - surface.top);
+      context.scale(this.zoom, this.zoom);
+      context.lineCap = "round";
+      const core = Math.max(2.2, 2 * this.zoom);
+      for (const [width, level] of [[core + 5, .09], [core + 2, .3], [core, 1]]) {
+        context.lineWidth = width / this.zoom;
+        context.strokeStyle = gray(level);
+        for (const path of this.paths) context.stroke(path);
+      }
+      context.restore();
+    }
+    layer.hidden = false;
   }
 
   stopFrame() {
@@ -3994,9 +4003,7 @@ class NodeFocusMask {
     this.stopFrame();
     this.card = this.flight = this.bounds = this.fading = null;
     this.followCamera = false;
-    this.glow.hidden = true;
-    this.surface.style.removeProperty(this.imageProperty);
-    this.surface.style.removeProperty(this.compositeProperty);
+    this.layer.hidden = true;
   }
 }
 
