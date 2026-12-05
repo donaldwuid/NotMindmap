@@ -208,8 +208,8 @@
       await until(() => !lighting.fading && !view.cameraPan, "The light did not settle");
       const beam = lighting.bounds;
       check(sample(beam.x + beam.width / 2, beam.y + beam.height / 2).join(",") === "255,255,255,255" &&
-        sample(view.surface.clientWidth - 2, view.surface.clientHeight - 2).join(",") === "163,163,163,255",
-        "The beam should be white on the active card and leave opaque ambient light outside it");
+        sample(view.surface.clientWidth - 2, view.surface.clientHeight - 2).join(",") === "38,38,38,255",
+        "The beam should be white at its center and leave 15% opaque ambient light outside it");
       check(card(view, "branch") === branchCard && !branchCard.inert && card(view, "other").inert &&
         getComputedStyle(view.surface).maskImage === "none" && getComputedStyle(view.canvas).backgroundImage === background &&
         getComputedStyle(branchCard).backgroundImage === fill && branchCard.className === normalCardClass &&

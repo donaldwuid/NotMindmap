@@ -18,7 +18,7 @@ const FOCUS_KEYS = {
 };
 const FOCUS_SPEED = .65 * 4 / 3; // Average CSS pixels per millisecond at the current zoom.
 const FOCUS_EASING = "cubic-bezier(.333333, .15, .666667, .85)";
-const FOCUS_AMBIENT = .64;
+const FOCUS_AMBIENT = .15;
 const NEW_NODE_TEXT = "New node";
 const ARROW_MODES = {
   bottom: "Arrows below nodes",
@@ -3962,7 +3962,7 @@ class NodeFocusLight {
       const rx = Math.max(1, (box.width / 2 + 2) * Math.SQRT2);
       const ry = Math.max(1, (box.height / 2 + 2) * Math.SQRT2);
       const outerX = rx + reach, outerY = ry + reach;
-      const inner = Math.max(rx / outerX, ry / outerY);
+      const inner = .82 * Math.max(rx / outerX, ry / outerY);
       context.save();
       context.translate(x, y);
       context.scale(outerX, outerY);
