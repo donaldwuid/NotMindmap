@@ -194,22 +194,56 @@
         Math.abs(left.y - down.y) < 1 && Math.abs(right.y - down.y) < 1 && left.x < down.x && down.x < right.x,
         "Desktop direction buttons did not match the keyboard layout");
       const lighting = view.focusLight;
-      const layer = lighting.layer;
+      const { layer, bitmap } = lighting;
       const lightStyle = getComputedStyle(layer);
       check(layer.parentElement === view.canvas && !layer.hidden && lightStyle.mixBlendMode === "multiply" &&
         lightStyle.opacity === "1" && lightStyle.pointerEvents === "none" &&
+        bitmap.parentElement === layer && getComputedStyle(bitmap).mixBlendMode === "normal" &&
         lighting.context.getContextAttributes().alpha === false,
         "The flashlight should multiply through an independent, opaque light layer");
       const sample = (x, y) => {
         const surface = view.surface.getBoundingClientRect();
-        return [...lighting.context.getImageData(Math.floor(x * layer.width / surface.width),
-          Math.floor(y * layer.height / surface.height), 1, 1).data];
+        return [...lighting.context.getImageData(Math.floor(x * bitmap.width / surface.width),
+          Math.floor(y * bitmap.height / surface.height), 1, 1).data];
       };
       await until(() => !lighting.fading && !view.cameraPan, "The light did not settle");
       const beam = lighting.bounds;
-      check(sample(beam.x + beam.width / 2, beam.y + beam.height / 2).join(",") === "255,255,255,255" &&
-        sample(view.surface.clientWidth - 2, view.surface.clientHeight - 2).join(",") === "38,38,38,255",
-        "The beam should be white at its center and leave 15% opaque ambient light outside it");
+      const centerLight = sample(beam.x + beam.width / 2, beam.y + beam.height / 2);
+      const cornerLight = sample(view.surface.clientWidth - 2, view.surface.clientHeight - 2);
+      check(centerLight.join(",") === "255,255,255,255" &&
+        cornerLight.join(",") === "26,26,26,255",
+        "The beam should be white at its center and leave 10% opaque ambient light outside it (" + centerLight + " / " + cornerLight + ")");
+      const farX = view.surface.clientWidth - 2, farY = view.surface.clientHeight - 2;
+      lighting.sync();
+      lighting.sync();
+      check(view.canvas.querySelectorAll(".nmm-focus-light").length === 1 &&
+        sample(farX, farY).join(",") === "26,26,26,255",
+        "Redrawing should reuse one composite layer and keep the same ambient light");
+      const surface = view.surface.getBoundingClientRect();
+      const ancestorBeam = { getBoundingClientRect: () => ({
+        left: surface.left + 55, top: surface.top + 75, width: 20, height: 20
+      }) };
+      const nextBeam = { x: 115, y: 75, width: 20, height: 20 };
+      const offscreenBeam = { ...nextBeam, x: -1000 };
+      const { ancestors, paths } = lighting;
+      try {
+        lighting.paths = [];
+        lighting.ancestors = [ancestorBeam];
+        lighting.paint(surface, offscreenBeam);
+        const first = sample(95, 85)[0];
+        lighting.ancestors = [];
+        lighting.paint(surface, nextBeam);
+        const second = sample(95, 85)[0];
+        lighting.ancestors = [ancestorBeam];
+        lighting.paint(surface, nextBeam);
+        const overlap = sample(95, 85)[0];
+        check(Math.min(first, second) > 26 && overlap > Math.max(first, second) && overlap < 255,
+          "Overlapping beams should blend above either contribution without clipping");
+      } finally {
+        lighting.ancestors = ancestors;
+        lighting.paths = paths;
+        lighting.sync();
+      }
       check(card(view, "branch") === branchCard && !branchCard.inert && card(view, "other").inert &&
         getComputedStyle(view.surface).maskImage === "none" && getComputedStyle(view.canvas).backgroundImage === background &&
         getComputedStyle(branchCard).backgroundImage === fill && branchCard.className === normalCardClass &&

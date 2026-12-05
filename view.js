@@ -18,7 +18,8 @@ const FOCUS_KEYS = {
 };
 const FOCUS_SPEED = .65 * 4 / 3; // Average CSS pixels per millisecond at the current zoom.
 const FOCUS_EASING = "cubic-bezier(.333333, .15, .666667, .85)";
-const FOCUS_AMBIENT = .15;
+const FOCUS_AMBIENT = .10;
+const FOCUS_BEAM_SCALE = .8;
 const NEW_NODE_TEXT = "New node";
 const ARROW_MODES = {
   bottom: "Arrows below nodes",
@@ -226,8 +227,13 @@ class MindMapView extends FileView {
     });
     this.surface = this.canvas.createDiv("nmm-surface");
     this.stage = this.surface.createDiv("nmm-stage");
-    const lightLayer = this.canvas.createEl("canvas", { cls: "nmm-focus-light", attr: { hidden: true, "aria-hidden": "true" } });
+    const lightLayer = this.canvas.createDiv({ cls: "nmm-focus-light", attr: { hidden: true, "aria-hidden": "true" } });
     this.focusLight = new NodeFocusLight(this.surface, this.stage, lightLayer);
+    const owner = this.canvas.ownerDocument;
+    this.registerDomEvent(owner, "visibilitychange", () => {
+      if (owner.visibilityState === "visible" && this.nodeFocus) this.syncFocusLight();
+    });
+    this.registerDomEvent(this.focusLight.bitmap, "contextrestored", () => this.syncFocusLight());
     this.createFocusNavigation();
     const overlay = this.canvas.createDiv("nmm-canvas-tools");
     overlay.addEventListener("pointerdown", event => event.stopPropagation());
@@ -3850,7 +3856,8 @@ class NodeFocusLight {
     this.stage = stage;
     this.layer = layer;
     this.window = surface.ownerDocument.defaultView;
-    this.context = layer.getContext("2d", { alpha: false });
+    this.bitmap = layer.createEl("canvas");
+    this.context = this.bitmap.getContext("2d", { alpha: false });
     this.zoom = 1;
     this.ancestors = [];
     this.paths = [];
@@ -3927,7 +3934,7 @@ class NodeFocusLight {
     if (this.fading) {
       const { from, to, start, duration } = this.fading;
       const progress = duration ? Math.min(1, (now - start) / duration) : 1;
-      this.ambient = from + (to - from) * (1 - (1 - progress) ** 2);
+      this.ambient = progress === 1 ? to : from + (to - from) * (1 - (1 - progress) ** 2);
       if (progress === 1) {
         this.fading = null;
         if (to === 1) return this.clear();
@@ -3941,21 +3948,22 @@ class NodeFocusLight {
   }
 
   paint(surface, target) {
-    const { context, layer } = this;
+    const { context, bitmap, layer } = this;
     if (!context || !surface.width || !surface.height) return;
     const scale = Math.min(2, this.window.devicePixelRatio || 1);
     const width = Math.ceil(surface.width * scale), height = Math.ceil(surface.height * scale);
-    if (layer.width !== width) layer.width = width;
-    if (layer.height !== height) layer.height = height;
+    if (bitmap.width !== width) bitmap.width = width;
+    if (bitmap.height !== height) bitmap.height = height;
     context.setTransform(width / surface.width, 0, 0, height / surface.height, 0, 0);
     const gray = value => {
-      const channel = Math.round(255 * (this.ambient + (1 - this.ambient) * value));
+      const channel = Math.round(255 * value);
       return "rgb(" + channel + " " + channel + " " + channel + ")";
     };
     context.globalCompositeOperation = "source-over";
-    context.fillStyle = gray(0);
+    context.fillStyle = gray(this.ambient);
     context.fillRect(0, 0, surface.width, surface.height);
-    context.globalCompositeOperation = "lighten";
+    // Screen blends overlapping beams and leaves the ambient light unchanged at their edges.
+    context.globalCompositeOperation = "screen";
     const spread = Math.max(48, Math.min(128, Math.min(surface.width, surface.height) * .22));
     const spotlight = (box, reach) => {
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -3965,7 +3973,7 @@ class NodeFocusLight {
       const inner = .82 * Math.max(rx / outerX, ry / outerY);
       context.save();
       context.translate(x, y);
-      context.scale(outerX, outerY);
+      context.scale(outerX * FOCUS_BEAM_SCALE, outerY * FOCUS_BEAM_SCALE);
       const beam = context.createRadialGradient(0, 0, inner, 0, 0, 1);
       beam.addColorStop(0, gray(1));
       beam.addColorStop(.2, gray(.91));
@@ -3982,6 +3990,7 @@ class NodeFocusLight {
     }
     spotlight(target, spread);
     if (this.paths.length) {
+      context.globalCompositeOperation = "lighten";
       const stage = this.stage.getBoundingClientRect();
       context.save();
       context.translate(stage.left - surface.left, stage.top - surface.top);
@@ -3990,7 +3999,7 @@ class NodeFocusLight {
       const core = Math.max(2.2, 2 * this.zoom);
       for (const [width, level] of [[core + 5, .09], [core + 2, .3], [core, 1]]) {
         context.lineWidth = width / this.zoom;
-        context.strokeStyle = gray(level);
+        context.strokeStyle = gray(this.ambient + (1 - this.ambient) * level);
         for (const path of this.paths) context.stroke(path);
       }
       context.restore();
