@@ -1,5 +1,18 @@
 # NotMindmap development
 
+## Feature priorities
+
+Use this order when prioritizing product polish, verification, and README coverage:
+
+1. Desktop and mobile experience and verification, especially keyboard and pointer input on desktop and touch input on mobile.
+2. Editable tables.
+3. Summaries.
+4. Labeled cross-links.
+5. Boundaries.
+6. Other features, including reference previews, branch focus, and search.
+
+Keep routine mind map operations to a short line below the README screenshot and use the standout features section for the priorities above.
+
 ## Mind map layout and visual hierarchy
 
 - Markdown is the source of truth. Keep layout, camera position, and theme colors in the view.

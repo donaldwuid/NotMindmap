@@ -6,14 +6,17 @@ Edit your Obsidian notes as mind maps on desktop and mobile. Your Markdown defin
 
 ![The same Obsidian note shown side by side as Markdown and as a NotMindmap mind map](assets/demo.png)
 
-## Features
+Along with smooth everyday mind map editing, here’s what stands out.
 
-- **Boundaries.** Group related nodes and optionally label what they have in common. The boundary follows its member nodes as the map lays them out.
-- **Summaries and labeled cross-links.** Capture the takeaway from a branch or a selection, and show how ideas in different branches relate. A branch summary stays visible when the branch is folded.
-- **Reference previews.** Read a linked note or passage beside the map. Use the linked note's own table of contents to explore its context, then return to the branch you were reading. Each open map keeps its own preview.
-- **Branch focus.** Set the rest of the map aside while reading a branch, then return to your previous view. Search also finds nodes inside folded branches.
+## Standout features
+
+- **Desktop and mobile.** Organize the same Markdown note with keyboard shortcuts and drag-and-drop on desktop, or with touch gestures and long-press menus on mobile.
 - **Editable tables.** Compare values while keeping the header and first column in view as you scroll a large table. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown.
-- **Desktop and mobile.** Rearrange branches with drag-and-drop, use keyboard shortcuts on desktop, and edit Markdown formatting, LaTeX, and images in the map.
+- **Summaries.** Capture the takeaway from a branch or a selection. A branch summary stays visible when the branch is folded.
+- **Labeled cross-links.** Connect related ideas across branches and label how they relate. Each node keeps its place in the Markdown hierarchy.
+- **Boundaries.** Group related nodes and optionally label what they have in common. The boundary follows its member nodes as the map lays them out.
+- **Reference previews.** Read a linked note or passage beside the map and use its table of contents to explore the context.
+- **Branch focus and search.** Focus on one branch or find nodes across the map, including folded branches.
 
 ## Installation
 
