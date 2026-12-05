@@ -58,7 +58,7 @@ function testTouchInput(obsidian) {
     hold(start);
     assert.ok(evaluate(`({items:[...document.querySelectorAll('.menu-item')].map(el=>el.textContent.trim()), gesture:nmmTouchTest.view.touchGesture?.held ?? null})`).items.length,
       "No menu after the browser long press");
-    tap(menu("Add arrow to another node"));
+    tap(menu("Add arrow"));
     assert.equal(evaluate("nmmTouchTest.view.arrowOrigin?.id === 'start'"), true, "Menu tap did not start the arrow");
     tap(card("end"));
     assert.equal(evaluate(`(async () => {
@@ -66,7 +66,7 @@ function testTouchInput(obsidian) {
       return (await app.vault.read(nmmTouchTest.file)).includes('start -> end');
     })()`), true, "A touch tap failed to complete the arrow");
     hold(card("start"));
-    tap(menu("Edit node"));
+    tap(menu("Edit"));
     assert.equal(evaluate(`(() => {
       const input = document.activeElement;
       if (!input?.matches('.nmm-inline-edit')) return false;
@@ -80,7 +80,28 @@ function testTouchInput(obsidian) {
       return (await app.vault.read(nmmTouchTest.file)).includes('- Touch edit ^start\\n  Second line');
     })()`), true, "The mobile Done action did not save the node");
 
-    console.log("PASS Browser touch input at phone width opens menus, saves an arrow, and edits Markdown");
+    assert.equal(evaluate(`(async () => {
+      const { view, file } = nmmTouchTest;
+      await view.openReference(file.path, false);
+      const panel = view.reference.panel;
+      return !panel.hidden && panel.offsetWidth === view.contentEl.clientWidth &&
+        getComputedStyle(view.toolbar).display === 'none' &&
+        getComputedStyle(panel.querySelector('.nmm-reference-width-handle')).display === 'none';
+    })()`), true, "The mobile preview did not fill the mind map viewport");
+    const divider = point("nmmTouchTest.view.reference.panel.querySelector('.nmm-reference-divider')");
+    send("touchStart", [divider]);
+    send("touchMove", [{ ...divider, y: divider.y + 80 }]);
+    send("touchEnd");
+    assert.ok(evaluate("nmmTouchTest.view.reference.headerSize >= 38"), "Touch drag did not resize the outline");
+    const close = point("nmmTouchTest.view.reference.panel.querySelector('[aria-label=\"Close preview\"]')");
+    const closeHit = evaluate(`document.elementFromPoint(${close.x}, ${close.y})?.closest('button')?.getAttribute('aria-label') ?? null`);
+    assert.equal(closeHit, "Close preview", "The mobile preview close button is covered");
+    tap(close);
+    pause(350);
+    assert.equal(evaluate("nmmTouchTest.view.reference.panel.hidden && getComputedStyle(nmmTouchTest.view.toolbar).display !== 'none'"),
+      true, "Closing the preview did not return to the map");
+
+    console.log("PASS Browser touch input at phone width opens menus, edits Markdown, and resizes the reference preview");
   } finally {
     try {
       evaluate(`(async () => {

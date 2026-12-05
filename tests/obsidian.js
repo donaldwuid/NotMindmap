@@ -3,8 +3,6 @@
   const { vault, workspace } = app;
   const plugin = app.plugins.plugins["notmindmap"];
   const previous = workspace.getMostRecentLeaf();
-  const existingReference = workspace.getLeavesOfType("notmindmap-reference")[0];
-  if (existingReference) throw new Error("Close the mind map reference pane before running UI tests.");
   const tab = workspace.getLeaf("tab");
   const prefix = "NotMindmap test " + Date.now() + " ";
   const fixtures = [];
@@ -72,6 +70,405 @@
   const results = [];
 
   const cases = {
+    async "Apply theme heading styles and resize the card without editing Markdown"() {
+      const source = "# Root ^root\n\n## **Child heading** ^child\n\nBody text. ^body\n";
+      const { view, read } = await open("theme headings", source);
+      const heading = title(view, "child");
+      const prose = title(view, "body");
+      await until(() => heading.querySelector("strong"), "Heading Markdown did not render");
+      const box = card(view, "child");
+      box.style.setProperty("--h2-size", "16px");
+      const width = box.offsetWidth;
+      const height = box.offsetHeight;
+      const proseSize = getComputedStyle(prose).fontSize;
+      card(view, "root").style.setProperty("--h1-size", "28px");
+      box.style.setProperty("--h2-size", "42px");
+      const theme = view.contentEl.createEl("style", { text: [
+        ".nmm .markdown-preview-view h1 { color: rgb(189, 147, 249) !important; }",
+        ".nmm .markdown-preview-view h2 { color: rgb(255, 184, 108) !important; }",
+      ].join("\n") });
+      try {
+        view.updateThemeColors();
+        check(getComputedStyle(title(view, "root")).fontSize === "28px" &&
+          getComputedStyle(title(view, "root")).color === "rgb(189, 147, 249)" &&
+          getComputedStyle(heading).fontSize === "42px" && getComputedStyle(heading).color === "rgb(255, 184, 108)",
+        "The headings did not use the reading theme's typography and colors");
+        check(box.offsetWidth > width && box.offsetHeight > height, "The card did not grow with the heading");
+        check(getComputedStyle(prose).fontSize === proseSize && await read() === source, "Heading styling changed prose or Markdown");
+      } finally {
+        theme.remove();
+        view.updateThemeColors();
+      }
+    },
+
+    async "Select a prose node and add a child with its plus button"() {
+      const source = "# Root ^root\n\nBody **text**. ^body\n\n- Sibling ^sibling\n";
+      const { view, read } = await open("prose child", source);
+      const plus = () => card(view, "body").querySelector('button[aria-label="Add child"]');
+      check(plus()?.hidden && await read() === source, "Opening the note changed the prose or showed an inactive button");
+      title(view, "body").click();
+      check(!plus().hidden && await read() === source, "Selecting prose did not reveal its plus button");
+      plus().click();
+      await view.pending;
+      check(view.doc.resolve("body").children[0]?.text === "New node" &&
+        await read() === source.replace("Body **text**. ^body", "- Body **text**. ^body\n  - New node"),
+      "The new node was not saved under its prose parent");
+      check(view.tree.querySelector(".nmm-inline-edit") === document.activeElement, "The new child did not open for editing");
+      key(document.activeElement, "Escape");
+      await view.stepHistory(false);
+      check(await read() === source, "Undo did not restore the original paragraph");
+    },
+
+    async "Right-drag from a node pans the canvas while a right-click opens its menu"() {
+      const { view } = await open("right drag", "# Root\n\n- Start ^start\n");
+      const node = title(view, "start");
+      const [x, y] = center(node);
+      const pointer = (type, dx = 0, dy = 0) => node.dispatchEvent(new PointerEvent(type, {
+        button: type === "pointermove" ? -1 : 2, pointerId: 16, pointerType: "mouse",
+        clientX: x + dx, clientY: y + dy, bubbles: true, cancelable: true,
+      }));
+      const initial = { ...view.pan };
+      pointer("pointerdown");
+      clickContext(node, x, y);
+      check(!document.querySelector(".menu-item"), "A menu opened before the drag intent was known");
+      pointer("pointermove", 30, 20);
+      pointer("pointerup", 30, 20);
+      clickContext(node, x + 30, y + 20);
+      check(view.pan.x === initial.x + 30 && view.pan.y === initial.y + 20 &&
+        !document.querySelector(".menu-item"), "Right-drag did not move the canvas or opened a menu");
+      pointer("pointerdown", 30, 20);
+      pointer("pointerup", 30, 20);
+      clickContext(node, x + 30, y + 20);
+      await menuItem("Edit");
+      key(document.activeElement, "Escape");
+      pointer("pointerdown", 30, 20);
+      clickContext(node, x + 30, y + 20);
+      pointer("pointerup", 30, 20);
+      await menuItem("Edit");
+      key(document.activeElement, "Escape");
+    },
+
+    async "Focus and restore a branch from the toolbar"() {
+      const { view } = await open("toolbar focus", "# Root ^root\n\n- Branch ^branch\n  - Child ^child\n- Other ^other\n");
+      const button = view.toolbar.querySelector('[aria-label="Focus branch"]');
+      check(button?.disabled, "Focus was available without a selected node");
+      title(view, "branch").click();
+      check(!button.disabled, "The toolbar could not focus the selected branch");
+      button.click();
+      check(button.getAttribute("aria-label") === "Exit branch focus" && button.getAttribute("aria-pressed") === "true" &&
+        card(view, "child") && !card(view, "other"), "The toolbar did not enter branch focus");
+      button.click();
+      check(button.getAttribute("aria-label") === "Focus branch" && button.getAttribute("aria-pressed") === "false" &&
+        card(view, "other") && view.selected.has(view.doc.resolve("branch")), "The toolbar did not restore the previous view");
+    },
+
+    async "Switch arrow layers directly and keep menus scoped"() {
+      const source = "---\nmindmap-arrows:\n  - 'start -> end'\n---\n# Root ^root\n\n- Start ^start\n- End ^end\n";
+      const { view } = await open("menu scope", source);
+      const hasItem = label => [...document.querySelectorAll(".menu-item")].some(item => item.textContent.trim() === label);
+      const context = id => clickContext(title(view, id), ...center(title(view, id)));
+      const arrowLayer = view.toolbar.querySelector(".nmm-arrow-layer");
+      const groups = [...view.toolbar.querySelectorAll(":scope > .nmm-tool-group")]
+        .map(group => [...group.querySelectorAll("button:not([hidden])")].map(button => button.getAttribute("aria-label")));
+      check(view.toolbar.firstElementChild.matches(".nmm-markdown-button") &&
+        JSON.stringify(groups.slice(0, 7)) === JSON.stringify([
+          ["Undo", "Redo"], ["Find nodes"], ["Collapse all", "Expand all"], [arrowLayer.getAttribute("aria-label")],
+          ["Focus branch"], ["Recenter map"], ["Zoom out", "Reset zoom", "Zoom in"],
+        ]), "The toolbar controls were reordered or their groups changed");
+      check(arrowLayer.getAttribute("aria-pressed") === "false", "The arrow toggle had the wrong initial state");
+      arrowLayer.click();
+      check(view.arrowMode === "top" && arrowLayer.getAttribute("aria-pressed") === "true" && !hasItem("Collapse all"),
+        "The toolbar did not switch the arrow layer directly");
+      clickContext(view.canvas, ...center(view.canvas));
+      check(hasItem("Collapse all") && hasItem("Recenter map") && !hasItem("Add boundary"), "Canvas menu mixed map and selection actions");
+      (await menuItem("Arrows below nodes")).click();
+      check(view.arrowMode === "bottom" && arrowLayer.getAttribute("aria-pressed") === "false",
+        "The canvas menu did not update the toolbar state");
+      check(view.toolbar.querySelector(".nmm-markdown-button").textContent === "← Markdown" &&
+        !view.collapseAllButton.disabled && view.expandAllButton.disabled, "Toolbar labels or fold state were wrong");
+      view.collapseAllButton.click();
+      check(view.collapseAllButton.disabled && view.collapseAllButton.getAttribute("aria-pressed") === "true" &&
+        !card(view, "start"), "Toolbar collapse did not update the map and button state");
+      view.expandAllButton.click();
+      context("start");
+      check(card(view, "start").classList.contains("nmm-selected") &&
+        hasItem("Edit") && hasItem("Cut") && hasItem("Copy") && !hasItem("Collapse all"), "Node menu mixed scopes or failed to select the node");
+      (await menuItem("Connected arrows…")).click();
+      (await menuItem("Start → End")).click();
+      check(hasItem("Change arrow start") && hasItem("Remove arrow"), "Connected arrow did not open its own actions");
+      key(document.activeElement, "Escape");
+      view.selected = new Set([view.doc.resolve("start"), view.doc.resolve("end")]);
+      view.updateSelection();
+      context("start");
+      check(hasItem("Add boundary") && hasItem("Summarize selection") && !hasItem("Edit"), "Selection menu included single-node actions");
+      key(document.activeElement, "Escape");
+      context("root");
+      check(view.selected.size === 1 && card(view, "root").classList.contains("nmm-selected"),
+        "Right-clicking an unselected node did not replace the selection");
+      key(document.activeElement, "Escape");
+    },
+
+    async "Use distinct relation colors in light and dark themes"() {
+      const source = ["---", "mindmap-arrows:", '  - "branch -> other"',
+        "mindmap-summaries:", '  - "branch -> summary"', "mindmap-boundaries:",
+        '  - {members: [branch, other], label: Scope}', "---", "# Root ^root", "",
+        "- Branch ^branch", "  - Child ^child", "  - Summary ^summary", "- Other ^other", ""].join("\n");
+      const { view } = await open("relation colors", source);
+      const style = selector => getComputedStyle(view.stage.querySelector(selector));
+      const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const rgba = color => {
+        pixel.clearRect(0, 0, 1, 1);
+        pixel.fillStyle = color;
+        pixel.fillRect(0, 0, 1, 1);
+        return [...pixel.getImageData(0, 0, 1, 1).data];
+      };
+      const luminance = ([r, g, b]) => [r, g, b].map(channel => channel / 255)
+        .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+        .reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+      const body = view.canvas.ownerDocument.body;
+      const wasDark = body.classList.contains("theme-dark");
+      const wasLight = body.classList.contains("theme-light");
+      try {
+        for (const dark of [false, true]) {
+          body.classList.toggle("theme-dark", dark);
+          body.classList.toggle("theme-light", !dark);
+          app.workspace.trigger("css-change");
+          const frame = style(".nmm-boundary-frame");
+          const fill = rgba(frame.fill);
+          check(fill[3] > 0 && fill[3] < 64 && frame.pointerEvents === "none", "Boundary fill is opaque, absent or interactive");
+          const colors = [style(".nmm-arrow").stroke, style(".nmm-bracket").stroke, frame.stroke].map(rgba);
+          check(new Set(colors.map(color => color.join(","))).size === 3, "Relations shared a color");
+          const background = rgba(getComputedStyle(view.canvas).backgroundColor);
+          const tinted = background.map((channel, i) => channel + (fill[i] - channel) * fill[3] / 255);
+          for (const color of colors) {
+            const levels = [luminance(color), luminance(tinted)].sort((a, b) => a - b);
+            check((levels[1] + .05) / (levels[0] + .05) >= 3, "Relation stroke had low contrast");
+          }
+          const root = getComputedStyle(card(view, "root"));
+          const rootFill = rgba(root.backgroundColor);
+          const rootText = rgba(getComputedStyle(title(view, "root")).color);
+          check(rootFill[3] === 255 && rootFill.join() !== rgba(getComputedStyle(card(view, "other")).backgroundColor).join(),
+            "The root card did not have its own fill");
+          const rootLevels = [luminance(rootText), luminance(rootFill)].sort((a, b) => a - b);
+          check((rootLevels[1] + .05) / (rootLevels[0] + .05) >= 4.5, "Root text had low contrast");
+        }
+        // One vivid color already passes on white. Another needs darkening to remain legible.
+        view.canvas.style.backgroundColor = "white";
+        view.contentEl.style.setProperty("--nmm-arrow-theme", "#a000ed");
+        view.contentEl.style.setProperty("--nmm-summary-theme", "#ffc400");
+        app.workspace.trigger("css-change");
+        check(rgba(style(".nmm-arrow").stroke).join() === "160,0,237,255", "A legible theme color changed");
+        const summary = rgba(style(".nmm-bracket").stroke);
+        check(summary[0] > summary[1] && summary[1] > summary[2] && 1.05 / (luminance(summary) + .05) >= 3,
+          "The low-contrast theme color was not corrected in its original hue");
+        view.canvas.style.backgroundColor = "black";
+        app.workspace.trigger("css-change");
+        check(rgba(style(".nmm-bracket").stroke).join() === "255,196,0,255",
+          "The adjustment persisted after the background became dark");
+      } finally {
+        view.canvas.style.removeProperty("background-color");
+        view.contentEl.style.removeProperty("--nmm-arrow-theme");
+        view.contentEl.style.removeProperty("--nmm-summary-theme");
+        body.classList.toggle("theme-dark", wasDark);
+        body.classList.toggle("theme-light", wasLight);
+        app.workspace.trigger("css-change");
+      }
+    },
+
+    async "Keep node positions fixed when adding and editing relations"() {
+      const source = "# Root ^root\n\n- Above ^above\n- Middle ^middle\n- Below ^below\n";
+      const { view } = await open("boundary spacing", source);
+      const positions = () => JSON.stringify(["root", "above", "middle", "below"].map(id => {
+        const { x, y, width, height } = card(view, id).getBoundingClientRect();
+        return [x, y, width, height].map(value => Math.round(value * 10));
+      }));
+      const before = positions();
+      const unchanged = action => {
+        const after = positions();
+        check(after === before, action + " moved or resized a node: " + before + " -> " + after);
+      };
+      await view.saveBoundary(view.doc, null, "", [view.doc.resolve("middle")]);
+      const frame = view.stage.querySelector(".nmm-boundary-frame").getBoundingClientRect();
+      const middle = card(view, "middle").getBoundingClientRect();
+      const above = card(view, "above").getBoundingClientRect();
+      const below = card(view, "below").getBoundingClientRect();
+      check((frame.right - middle.right) / view.zoom >= 11, "Boundary was too close to an unobstructed edge");
+      check(frame.top > above.bottom && frame.bottom < below.top, "Boundary reached a neighboring card");
+      check(middle.top - frame.top < frame.right - middle.right, "Boundary did not tighten next to a neighboring card");
+      unchanged("Creating a boundary");
+      view.editBoundaryLabel(view.doc, 0);
+      unchanged("Opening the boundary label editor");
+      const input = view.boundaryForm.querySelector("input");
+      input.value = "Scope";
+      view.boundaryForm.requestSubmit();
+      await view.pending;
+      await until(() => view.boundaryForm.hidden, "Boundary label editor stayed open");
+      unchanged("Saving a boundary label");
+      view.startBoundaryEdit(view.doc, 0);
+      unchanged("Editing boundary members");
+      view.cancelBoundaryEdit();
+      await view.saveBoundary(view.doc, 0, null);
+      unchanged("Removing the boundary");
+      view.setTouchMode("arrow", "Tap another node to connect it.");
+      unchanged("Showing the touch arrow controls");
+      view.resetTouchMode();
+      await view.saveArrow(view.doc, view.doc.resolve("above"), view.doc.resolve("below"));
+      check(view.stage.querySelector(".nmm-arrow"), "The weak arrow was not drawn");
+      unchanged("Creating a weak arrow");
+      await view.removeArrow(view.doc.arrows[0]);
+      unchanged("Removing the weak arrow");
+    },
+
+    async "Delete the selected Boundary and undo from the canvas"() {
+      const properties = 'mindmap-boundaries:\n  - members: ["left","right"]\n    label: "Delivery risks"\n';
+      const content = "---\ntitle: Example\n---\n# Root ^root\n\n- Left ^left\n- Right ^right\n";
+      const source = content.replace("title: Example\n", "title: Example\n" + properties);
+      const { view, read } = await open("delete boundary", source);
+      const frame = () => view.stage.querySelector(".nmm-boundary-frame");
+      const target = view.stage.querySelector(".nmm-boundary-hit");
+      const { x, y, height } = target.getBBox();
+      const localPoint = offset => new DOMPoint(x + offset / view.zoom, y + height / 2);
+      check(getComputedStyle(target).pointerEvents === "stroke" && target.isPointInStroke(localPoint(-4)),
+        "Boundary did not accept clicks near the dashed edge");
+      check(!target.isPointInStroke(localPoint(-15)), "Boundary intercepted the canvas outside its edge");
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      check(document.activeElement === target.parentElement, "Clicking the boundary did not give it keyboard focus");
+      key(document.activeElement, "Delete");
+      await view.pending;
+      check(!frame() && card(view, "left") && card(view, "right") && await read() === content,
+        "Delete left a boundary or changed its member nodes");
+      key(document.activeElement, "z", { ctrlKey: true });
+      await view.pending;
+      check(frame() && view.stage.querySelector(".nmm-boundary-label")?.textContent === "Delivery risks" &&
+        await read() === source, "Undo did not restore the deleted boundary");
+    },
+
+    async "Create, edit, fold, and remove a dashed boundary in Markdown"() {
+      const source = "# Root ^root\n\n- Left ^left\n  - Child ^child\n- Right ^right\n  - Other ^other\n";
+      const { view, read } = await open("boundaries", source);
+      const frames = () => [...view.stage.querySelectorAll(".nmm-boundary-frame")];
+      const labels = () => [...view.stage.querySelectorAll(".nmm-boundary-label")];
+      const menu = (element, item) => {
+        const bounds = view.canvas.getBoundingClientRect();
+        const [x, y] = center(element);
+        clickContext(element, Math.max(bounds.left + 4, Math.min(x, bounds.right - 4)),
+          Math.max(bounds.top + 4, Math.min(y, bounds.bottom - 4)));
+        return menuItem(item);
+      };
+      const marquee = (left, top, right, bottom) => {
+        const canvas = view.canvas;
+        const capture = canvas.setPointerCapture;
+        canvas.setPointerCapture = () => {};
+        try {
+          for (const [type, x, y] of [["pointerdown", left, top], ["pointerup", right, bottom]]) {
+            canvas.dispatchEvent(new PointerEvent(type, { button: 0, pointerId: 9, clientX: x, clientY: y,
+              bubbles: true, cancelable: true }));
+          }
+        } finally { canvas.setPointerCapture = capture; }
+      };
+      const rootBox = card(view, "root").getBoundingClientRect();
+      const rightBox = card(view, "right").getBoundingClientRect();
+      const otherBox = card(view, "other").getBoundingClientRect();
+      marquee(rootBox.right + 4, card(view, "child").getBoundingClientRect().top - 60,
+        otherBox.right + 4, Math.max(rightBox.bottom, otherBox.bottom) + 4);
+      check(view.selected.size === 4, "Marquee missed the intended boundary members");
+      (await menu(view.canvas, "Add boundary")).click();
+      await view.pending;
+      check(frames().length === 1 && getComputedStyle(frames()[0]).strokeDasharray !== "none" &&
+        !labels().length && view.boundaryForm.hidden && !view.stage.querySelector(".nmm-boundary-control:not([hidden])"),
+      "Creation did not produce one unlabeled dashed frame immediately");
+      const enterLabel = async (value, button) => {
+        const input = await until(() => view.boundaryForm.querySelector("input[aria-label='Boundary label']"), "Missing boundary label input");
+        input.value = value;
+        [...input.form.querySelectorAll("button")].find(el => el.textContent === button).click();
+        await view.pending;
+        await until(() => !input.isConnected, "Boundary dialog did not close");
+      };
+      frames()[0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      const edit = view.stage.querySelector(".nmm-boundary-edit:not([hidden])");
+      check(edit && view.stage.querySelectorAll(".nmm-boundary-handle:not([hidden])").length === 4,
+        "Selecting the frame did not reveal its pencil and four handles");
+      edit.click();
+      await enterLabel("Delivery risks", "Save label");
+      const saved = await read();
+      check(saved.includes('members: ["left","child","right","other"]') && saved.endsWith(source), "Boundary did not save cleanly");
+      const height = Number(frames()[0].getAttribute("height"));
+      view.toggleFold(view.doc.resolve("left"));
+      check(frames().length === 1 && Number(frames()[0].getAttribute("height")) <= height,
+        "Boundary did not follow folded members");
+      view.toggleFold(view.doc.resolve("left"));
+      labels()[0].click();
+      check(frames().every(frame => frame.parentElement.classList.contains("nmm-boundary-active")) &&
+        !card(view, "root").classList.contains("nmm-boundary-member"), "Boundary selection included a non-member");
+      (await menu(labels()[0], "Edit members")).click();
+      title(view, "left").click();
+      title(view, "right").click();
+      check(frames().length === 2 && labels().every(label => label.textContent === "Delivery risks") && await read() === saved,
+        "Member edit did not preview separate frames under different parents");
+      key(view.canvas, "Escape");
+      check(frames().length === 1 && await read() === saved, "Escape saved a boundary draft");
+      const handle = view.stage.querySelector('.nmm-boundary-handle[data-side="left"]:not([hidden])');
+      const [x, y] = center(handle);
+      const destinationX = card(view, "root").getBoundingClientRect().left - 10;
+      const capture = view.canvas.setPointerCapture;
+      view.canvas.setPointerCapture = () => {};
+      const send = (target, type, clientX) => target.dispatchEvent(new PointerEvent(type, {
+        button: 0, pointerId: 9, clientX, clientY: y, bubbles: true, cancelable: true,
+      }));
+      try {
+        send(handle, "pointerdown", x);
+        send(view.canvas, "pointermove", destinationX);
+        check(view.stage.querySelector(".nmm-boundary-resize-preview") && await read() === saved,
+          "Handle did not preview resizing before saving");
+        check(card(view, "root").classList.contains("nmm-boundary-resize-member"), "The resize preview missed the root");
+        send(view.canvas, "pointerup", destinationX);
+      } finally { view.canvas.setPointerCapture = capture; }
+      await view.pending;
+      check(frames().length === 1 && (await read()).includes('members: ["root","left","child","right","other"]'),
+        "Boundary members did not save");
+      const openBoundaryMenu = view.boundaryMenu;
+      let touchMenu;
+      view.boundaryMenu = (index, event, touch) => { touchMenu = { index, touch }; };
+      try {
+        const label = labels()[0];
+        const point = center(label);
+        touch(label, "pointerdown", ...point);
+        await until(() => view.touchGesture?.held, "Boundary long press missed its threshold");
+        touch(view.canvas, "pointerup", ...point);
+        await until(() => touchMenu?.index === 0 && touchMenu.touch, "Boundary long press did not request its menu");
+      } finally { view.boundaryMenu = openBoundaryMenu; }
+      (await menu(labels()[0], "Edit label")).click();
+      await enterLabel("Reviewed", "Save label");
+      check(labels()[0].textContent === "Reviewed", "Boundary rename was not rendered");
+      await view.stepHistory(false);
+      check(labels()[0].textContent === "Delivery risks", "Undo did not restore the boundary label");
+      const snapshot = view.doc;
+      const legacySource = snapshot.source.replace("mindmap-boundaries:", "mindmap-outlines:");
+      const legacy = new snapshot.constructor(legacySource, snapshot.parseYaml);
+      check(legacy.boundaries[0]?.label === "Delivery risks" && legacy.result() === legacySource,
+        "Reading legacy boundaries changed the note or lost the label");
+      legacy.setBoundaries(legacy.boundaries);
+      const migrated = new snapshot.constructor(legacy.result(), snapshot.parseYaml);
+      check(!migrated.source.includes("mindmap-outlines:") &&
+        JSON.stringify(migrated.boundaries) === JSON.stringify(snapshot.boundaries),
+      "Migrating a legacy boundary changed its label or members");
+      const draft = new snapshot.constructor(snapshot.source, snapshot.parseYaml);
+      const root = draft.resolve("root");
+      const clipboard = draft.copyBranches(draft.deletionPlan([root]));
+      draft.pasteBranches(root, clipboard);
+      const pasted = new snapshot.constructor(draft.result(), snapshot.parseYaml);
+      const copied = pasted.boundaries[1];
+      check(copied?.members.length === 5 && copied.members.every(id =>
+        !snapshot.resolve(id) && pasted.resolve(id)), "Copying the full boundary lost or reused member references");
+      pasted.deleteBranch(pasted.resolve(copied.members[0]));
+      const trimmed = new snapshot.constructor(pasted.result(), snapshot.parseYaml);
+      check(trimmed.boundaries.length === 1 && trimmed.boundaries[0].label === "Delivery risks",
+        "Deleting the copied branch left a dangling boundary");
+      (await menu(labels()[0], "Remove boundary")).click();
+      await view.pending;
+      check(!frames().length && await read() === "---\n---\n" + source, "Removing the boundary changed its member nodes");
+    },
+
     async "Touch pan, pinch, and cancellation do not produce a long press"() {
       const { view, read } = await open("touch camera", "# Root\n\n- Node ^node\n");
       const canvas = view.canvas;
@@ -99,11 +496,11 @@
 
     async "Hold, connect, move, and multi-select nodes on touch"() {
       const { view, read } = await open("touch branches", "# Root ^root\n\n- Start ^start\n- End ^end\n- Move ^move\n");
-      (await hold(title(view, "start"), "Add arrow to another node")).click();
+      (await hold(title(view, "start"), "Add arrow")).click();
       check(!view.touchCancel.hidden && view.touchHint.textContent.includes("Tap another node"), "No arrow mode feedback");
       view.touchCancel.click();
       check(!view.arrowOrigin && !(await read()).includes("mindmap-arrows"), "Cancel wrote an arrow");
-      (await hold(title(view, "start"), "Add arrow to another node")).click();
+      (await hold(title(view, "start"), "Add arrow")).click();
       const end = title(view, "end");
       touch(end, "pointerdown", ...center(end));
       touch(end, "pointerup", ...center(end));
@@ -124,10 +521,16 @@
       title(view, "start").click();
       title(view, "end").click();
       check(view.selected.size >= 2, "Touch selection did not accumulate");
+      check(!view.selectionActions.parentElement.hidden && view.selectionActions.textContent.includes("selected"),
+        "Touch selection did not show its actions");
+      view.selectionActions.click();
+      check((await menuItem("Add boundary")).querySelector("svg") &&
+        (await menuItem("Summarize selection")).querySelector("svg"), "Selection actions did not have relation icons");
+      key(document.activeElement, "Escape");
       (await hold(view.canvas, "Finish selecting")).click();
       check(view.touchCancel.hidden && view.selected.size >= 2, "Finishing lost the touch selection");
     },
-    async "Copy and cut rich branches and paste them as children"() {
+    async "Copy and cut only selected nodes and paste them as children"() {
       const source = [
         "---", "mindmap-arrows:", '  - "branch -> leaf"', "---", "# Root", "",
         "- Branch ^branch", "  - Leaf ^leaf", "", "  | A |", "  | --- |", "  | Value |", "",
@@ -139,6 +542,19 @@
         key(title(view, id), value, { ctrlKey: true });
       };
       shortcut("branch", "c");
+      shortcut("target", "v");
+      await view.pending;
+      const single = view.doc.resolve("target").children[0];
+      check(single.text === "Branch" && !single.children.length && single.tables[0]?.rows[1][0] === "Value",
+        "Copy included an unselected child or omitted the selected node's table");
+      key(title(view, "target"), "z", { ctrlKey: true });
+      await view.pending;
+      const selectBoth = () => {
+        title(view, "branch").click();
+        title(view, "leaf").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+      };
+      selectBoth();
+      key(title(view, "leaf"), "c", { ctrlKey: true });
       check(await read() === source, "Copy changed the source");
       shortcut("target", "v");
       await view.pending;
@@ -170,10 +586,18 @@
       check(await read() === source, "Paste was not a single undo");
       shortcut("branch", "x");
       await view.pending;
-      check(!view.doc.resolve("branch"), "Cut left the branch in its original place");
+      check(!view.doc.resolve("branch") && view.doc.resolve("leaf")?.parent === view.doc.roots[0],
+        "Cut removed or misplaced the unselected child");
+      key(title(view, "target"), "z", { ctrlKey: true });
+      await view.pending;
+      check(await read() === source, "Undo did not restore the cut node and its relations");
+      selectBoth();
+      key(title(view, "leaf"), "x", { ctrlKey: true });
+      await view.pending;
+      check(!view.doc.resolve("branch") && !view.doc.resolve("leaf"), "Cut left one of the selected nodes");
       const rect = title(view, "target").getBoundingClientRect();
       clickContext(title(view, "target"), rect.x, rect.y);
-      (await menuItem("Paste as child")).click();
+      (await menuItem("Paste")).click();
       await view.pending;
       check(view.doc.resolve("branch")?.parent === view.doc.resolve("target") &&
         view.doc.arrows.some(arrow => arrow.source === "branch" && arrow.target === "leaf"),
@@ -266,6 +690,57 @@
       check(await read() === "---\n---\n# Root ^root\n\n- Extra ^extra\n- Keep ^keep\n", "Deleting exactly ten nodes did not proceed directly");
     },
 
+    async "Select folded descendants with the pill for copy, cut, and summarize"() {
+      const source = "# Root ^root\n\n- Branch ^branch\n  - First ^first\n    - Nested ^nested\n  - Second ^second\n- Destination ^destination\n";
+      const { view, read } = await open("folded selection", source);
+      view.toggleFold(view.doc.resolve("branch"));
+      const branch = card(view, "branch");
+      const pill = branch.querySelector(".nmm-fold");
+      const canvas = view.canvas;
+      const marquee = element => {
+        const { left, top, right, bottom } = element.getBoundingClientRect();
+        const capture = canvas.setPointerCapture;
+        canvas.setPointerCapture = () => {};
+        try {
+          for (const [type, x, y] of [["pointerdown", left + 1, top - 1], ["pointerup", right - 1, bottom + 1]]) {
+            canvas.dispatchEvent(new PointerEvent(type, {
+              button: 0, pointerId: 11, clientX: x, clientY: y, bubbles: true, cancelable: true,
+            }));
+          }
+        } finally { canvas.setPointerCapture = capture; }
+      };
+      marquee(branch);
+      check([...view.selected].map(node => node.id).join(",") === "branch" &&
+        !pill.classList.contains("nmm-fold-selected"), "Selecting the card also selected its hidden descendants");
+      marquee(pill);
+      check([...view.selected].map(node => node.id).join(",") === "first,nested,second" &&
+        pill.classList.contains("nmm-fold-selected") && !branch.classList.contains("nmm-selected"),
+      "The pill did not independently select its hidden descendants");
+      key(canvas, "c", { ctrlKey: true });
+      await view.pasteNodes(view.doc, view.doc.resolve("destination"));
+      check(view.doc.resolve("destination").children.map(node => node.text).join(",") === "First,Second" &&
+        view.doc.resolve("destination").children[0].children[0]?.text === "Nested", "Copy lost folded nodes or their relationships");
+      key(canvas, "z", { ctrlKey: true });
+      await view.pending;
+      if (!view.collapsed.has("branch")) view.toggleFold(view.doc.resolve("branch"));
+      marquee(card(view, "branch").querySelector(".nmm-fold"));
+      await view.summarizeSelection(view.doc, [...view.selected]);
+      check(view.doc.summaries.some(entry => entry.members?.join(",") === "first,nested,second"),
+        "The summary omitted folded members");
+      // End title editing before undoing the summary.
+      const editor = view.canvas.querySelector(".nmm-inline-edit");
+      if (editor) key(editor, "Escape");
+      key(canvas, "z", { ctrlKey: true });
+      await view.pending;
+      check(await read() === source, "Undo did not restore the fixture");
+      if (!view.collapsed.has("branch")) view.toggleFold(view.doc.resolve("branch"));
+      marquee(card(view, "branch").querySelector(".nmm-fold"));
+      key(canvas, "x", { ctrlKey: true });
+      await view.pending;
+      check(view.doc.resolve("branch") && !view.doc.resolve("first") && !view.doc.resolve("second"),
+        "Cut did not remove the folded selection alone");
+    },
+
     async "Paste an Obsidian image link into a node and follow later Markdown edits"() {
       const source = "# Root\n\n- Picture ^picture\n- Other\n";
       const { file, view, read } = await open("paste image", source);
@@ -311,7 +786,11 @@
       const find = text => [...view.doc.nodes].find(node => node.text === text);
       view.toggleFold(find("Branch"));
       view.focusNode(find("Target"));
-      view.setZoom(1.25);
+      await until(() => view.cards.get(find("Target")).querySelector(".nmm-node-text")?.textContent === "Target",
+        "The target title did not finish rendering");
+      // Fit the fixture even when the test vault has a wide native sidebar.
+      const zoom = Math.min(1.25, (view.canvas.clientWidth - 150) / view.tree.offsetWidth);
+      view.setZoom(zoom);
       view.recenter();
       const camera = JSON.stringify([view.pan, view.zoom]);
       const switchToMarkdown = async line => {
@@ -325,7 +804,8 @@
       await plugin.open(file);
       view = tab.view;
       check([...view.selected][0]?.text === "Target" && !view.cards.has(find("Hidden")) &&
-        JSON.stringify([view.pan, view.zoom]) === camera, "Returning lost the node, fold, or camera");
+        JSON.stringify([view.pan, view.zoom]) === camera, "Returning selected " + [...view.selected][0]?.text +
+        ", hidden node visible: " + view.cards.has(find("Hidden")) + ", camera: " + JSON.stringify([view.pan, view.zoom]) + " vs " + camera);
       const again = await switchToMarkdown(6);
       again.setCursor({ line: 3, ch: 4 });
       await plugin.open(file);
@@ -348,7 +828,7 @@
       await until(() => !view.cameraPan, "The return animation did not finish");
       const target = view.cards.get(find("Hidden")).getBoundingClientRect();
       const canvas = view.canvas.getBoundingClientRect();
-      check(view.pan.y !== far.y && view.zoom === 1.25 && target.top >= canvas.top &&
+      check(view.pan.y !== far.y && view.zoom === JSON.parse(camera)[1] && target.top >= canvas.top &&
         target.bottom <= canvas.bottom, "The camera did not bring the target into view at the original zoom");
     },
 
@@ -532,6 +1012,60 @@
       check(await read() === externalEdit && view.undoButton.disabled, "Undo overwrote an external edit or retained stale history");
     },
 
+    async "Render a heading, prose, and standalone table as separate cards"() {
+      const source = "# Heading ^heading\n\nBody. ^body\n\n| Name |\n| --- |\n| Alpha |\n";
+      const { view, read } = await open("standalone table", source);
+      const heading = card(view, "heading");
+      const body = card(view, "body");
+      const grid = view.tree.querySelector(".nmm-table");
+      const table = grid?.closest(".nmm-card");
+      check(table && table !== heading && table !== body, "The table was rendered inside another card");
+      const branch = nodeCard => nodeCard.closest(".nmm-branch");
+      check(branch(body).nextElementSibling === branch(table) &&
+        branch(table).parentElement.closest(".nmm-branch") === branch(heading),
+      "The prose and table are not ordered sibling nodes under the heading");
+      check(await read() === source, "Opening the map rewrote the Markdown");
+
+      clickContext(heading, ...center(heading));
+      (await menuItem("Add content…")).click();
+      (await menuItem("Add table")).click();
+      await view.pending;
+      const current = view.doc.resolve("heading");
+      const added = view.cards.get(current.children.at(-1));
+      check(added?.querySelector(".nmm-table") && current.children.map(node => node.text).join(",") === "Body.,Table,Table",
+        "The new table was not added after the existing content");
+      check(added.contains(document.activeElement), "The new table did not receive edit focus");
+    },
+
+    async "Scroll a large table while keeping its first row and column frozen"() {
+      const columns = Array.from({ length: 12 }, (_, i) => "Column " + (i + 1));
+      const row = cells => "| " + cells.join(" | ") + " |";
+      const source = ["# Root", "", row(columns), row(columns.map(() => "---")),
+        ...Array.from({ length: 30 }, (_, i) => row(columns.map((_, j) => "Value " + i + "-" + j))), ""].join("\n");
+      const { view, read } = await open("scroll table", source);
+      const scroll = view.canvas.querySelector(".nmm-table-scroll");
+      const header = scroll.querySelector("thead tr");
+      const corner = header.cells[0];
+      const first = scroll.querySelector("tbody tr").cells[0];
+      const last = header.cells[header.cells.length - 1];
+      await until(() => last.textContent.includes("Column 12"), "Table text did not render");
+      const windowHeight = view.canvas.ownerDocument.defaultView.innerHeight;
+      check(Math.abs(parseFloat(getComputedStyle(scroll).maxHeight) - windowHeight * .7) < 1,
+        "The vertical scrolling threshold is not 70% of the window height");
+      for (const row of scroll.querySelectorAll("tbody tr")) row.style.height = windowHeight / 10 + "px";
+      check(scroll.scrollWidth > scroll.clientWidth && scroll.scrollHeight > scroll.clientHeight,
+        "The table did not overflow in both directions");
+      const start = scroll.getBoundingClientRect(), lastLeft = last.getBoundingClientRect().left;
+      scroll.scrollTop = 90;
+      scroll.scrollLeft = 100;
+      check(Math.abs(corner.getBoundingClientRect().top - start.top) < 2 &&
+        Math.abs(first.getBoundingClientRect().left - start.left) < 2 &&
+        last.getBoundingClientRect().left < lastLeft, "The table did not keep the header row and first column frozen");
+      const wheel = new WheelEvent("wheel", { deltaY: 25, bubbles: true, cancelable: true });
+      first.dispatchEvent(wheel);
+      check(!wheel.defaultPrevented && await read() === source, "The canvas intercepted table scrolling or scrolling changed Markdown");
+    },
+
     async "Sort and drag table rows and columns with byte-exact undo"() {
       const source = "# Root\n\n- Data\n\n  | Name | Score | Note |\n  | :--- | ---: | :---: |\n" +
         "  | C | 30 | x\\|y |\n  | A | 10 | red |\n  | B | 20 | blue |\n\n- Neighbor\n\n  | Other |\n  | --- |\n  | keep |\n";
@@ -609,16 +1143,79 @@
       }, "Saved links did not render");
       const camera = { ...view.pan, zoom: view.zoom };
       links[0].click();
-      const pane = await until(() => workspace.getLeavesOfType("notmindmap-reference")[0], "Reference pane did not open");
-      const content = () => pane.view.contentEl.querySelector(".nmm-reference-body");
+      const pane = view.contentEl.querySelector(".nmm-reference");
+      const content = () => pane.querySelector(".nmm-reference-body");
       await until(() => content()?.querySelector("h2")?.textContent === "Target section", "Sidebar did not render the target heading");
       check(!content().textContent.includes("Unrelated text.") && tab.view === view, "Sidebar showed unrelated text or replaced the map");
+      const toc = pane.querySelector(".nmm-reference-toc");
+      const headings = [...toc.querySelectorAll("button")];
+      check(headings.map(button => button.textContent).join(",") === "Evidence,Other section,Target section" &&
+        headings[2].getAttribute("aria-current") === "location", "The preview did not outline the referenced note");
+      check(!pane.hidden && pane.parentElement === view.canvas.parentElement &&
+        pane.querySelector(".nmm-reference-label")?.textContent === "Reference preview" &&
+        !workspace.getLeavesOfType("notmindmap-reference").length, "The preview is not inside the mind map");
+      headings[1].click();
+      await until(() => content()?.querySelector("h2")?.textContent === "Other section" &&
+        content().textContent.includes("Unrelated text."), "Clicking the reference outline did not show the selected section");
       check(view.zoom === camera.zoom && Math.abs(view.pan.x - camera.x) < 1 &&
         Math.abs(view.pan.y - camera.y) < 1,
         "Sidebar moved the map from " + JSON.stringify(camera) + " to " + JSON.stringify(view.pan));
       links[1].click();
       await until(() => content()?.textContent.trim() === "Evidence text.", "Sidebar did not render the target block");
-      pane.detach();
+      const header = pane.querySelector(".nmm-reference-header");
+      const divider = header.nextElementSibling;
+      check(divider.matches(".nmm-reference-divider") && divider.nextElementSibling === content() &&
+        divider.offsetHeight > 0, "The preview regions are missing a visible divider");
+      const height = header.offsetHeight + content().offsetHeight;
+      check(height > 0 && Math.abs(header.offsetHeight / height - .3) < .02 &&
+        getComputedStyle(header.querySelector(".nmm-reference-outline")).overflowY === "auto" && getComputedStyle(content()).overflowY === "auto",
+      "The sidebar does not have independently scrollable 30/70 regions");
+      const [x, y] = center(divider);
+      divider.setPointerCapture = () => {};
+      for (const [type, cy] of [["pointerdown", y], ["pointermove", y + height * .2], ["lostpointercapture", y]]) {
+        divider.dispatchEvent(new PointerEvent(type, { button: 0, pointerId: 14, clientX: x, clientY: cy }));
+      }
+      check(divider.getAttribute("aria-valuenow") === "50" && Math.abs(header.offsetHeight / height - .5) < .02,
+        "Dragging the divider did not resize the preview");
+      const currentOutline = pane.querySelector(".nmm-reference-toc");
+      const outlineEntries = [...currentOutline.children];
+      for (let i = 0; i < 30; i++) currentOutline.append(...outlineEntries.map(entry => entry.cloneNode(true)));
+      const outline = header.querySelector(".nmm-reference-outline");
+      check(outline.scrollHeight > outline.clientHeight && Math.abs(header.offsetHeight / height - .5) < .02,
+        "A long outline expanded the header instead of scrolling");
+      const widthHandle = pane.querySelector(".nmm-reference-width-handle");
+      if (widthHandle.offsetWidth) {
+        const width = pane.parentElement.clientWidth;
+        check(Math.abs(pane.offsetWidth / width - .46) < .02, "The preview did not start at 46% width");
+        const [left, top] = center(widthHandle);
+        widthHandle.setPointerCapture = () => {};
+        for (const [type, cx] of [["pointerdown", left], ["pointermove", left - width * .1], ["lostpointercapture", left]]) {
+          widthHandle.dispatchEvent(new PointerEvent(type, { button: 0, pointerId: 15, clientX: cx, clientY: top }));
+        }
+        check(Math.abs(pane.offsetWidth / width - .56) < .02, "Dragging the left handle did not widen the preview");
+      }
+      title(view, "claim").click();
+      check(pane.hidden, "Clicking a node did not dismiss the preview");
+      links[0].click();
+      await until(() => !pane.hidden && content()?.querySelector("h2"), "The preview did not reopen");
+      const secondTab = workspace.getLeaf("tab");
+      try {
+        const secondFile = await create("second map", "# Second\n\n- [[" + reference.basename + "#Other section]] ^second\n");
+        await secondTab.setViewState({ type: "notmindmap", state: { file: secondFile.path }, active: true });
+        await workspace.revealLeaf(secondTab);
+        const second = secondTab.view;
+        (await until(() => title(second, "second").querySelector("a.internal-link"), "Second map link did not render")).click();
+        await until(() => second.contentEl.querySelector(".nmm-reference-body h2")?.textContent === "Other section",
+          "The second map did not open its own reference");
+        await workspace.revealLeaf(tab);
+        check(!pane.hidden && content()?.querySelector("h2")?.textContent === "Target section" &&
+          pane.querySelector(".nmm-reference-divider").getAttribute("aria-valuenow") === "50",
+        "Switching maps lost the first map's reference or its split size");
+      } finally {
+        secondTab.detach();
+      }
+      await view.openMarkdown();
+      check(tab.view.getViewType() === "markdown" && pane.hidden, "The reference pane stayed open after leaving the mind map");
     },
 
     async "Collapse all remembers every nested branch and Expand all restores the map"() {
@@ -651,6 +1248,42 @@
       check(visible("Leaf") && visible("Detail") && !view.canvas.querySelector(".nmm-fold") &&
         view.svg.querySelector(".nmm-arrow-hit"), "Expanding all did not restore all branches and the weak arrow");
       check(await read() === source, "Bulk folding changed Markdown");
+    },
+
+    async "Drag either weak arrow endpoint and cancel by dropping on the canvas"() {
+      const source = ["---", "mindmap-arrows:", '  - {from: start, to: end, label: Follow-up}', "---", "# Root", "",
+        "- Start ^start", "- End ^end", "- Other start ^other-start", "- Other end", ""].join("\n");
+      const { view, read } = await open("arrow endpoints", source);
+      const arrow = () => [...view.arrowPaths.values()][0];
+      const dragEnd = async (endpoint, destination, pointerType) => {
+        arrow().hit.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        const handle = arrow().handles.find(el => el.dataset.endpoint === endpoint);
+        check(getComputedStyle(handle).visibility === "visible", "Selecting the arrow did not show its endpoint handle");
+        const [x, y] = center(handle);
+        const hit = document.elementFromPoint(x, y);
+        check(hit === handle, `Arrow handle at ${x}, ${y} hit ${hit?.getAttribute("class")}`);
+        const send = (element, type, [clientX, clientY]) => element.dispatchEvent(new PointerEvent(type, {
+          clientX, clientY, pointerType, pointerId: 1, bubbles: true, cancelable: true,
+        }));
+        send(handle, "pointerdown", [x, y]);
+        send(view.canvas, "pointermove", destination);
+        check(view.arrowOverlay.querySelector(".nmm-drag")?.getAttribute("d"), "Missing endpoint drag preview");
+        send(view.canvas, "pointerup", destination);
+        await view.pending;
+        check(!view.arrowOverlay.querySelector(".nmm-drag"), "The drag preview survived release");
+      };
+
+      await dragEnd("source", center(title(view, "other-start")), "mouse");
+      check(arrow().relation.source === "other-start" && arrow().relation.target === "end", "The start did not move");
+      const otherEnd = view.doc.nodes.find(node => node.text === "Other end");
+      await dragEnd("target", center(view.cards.get(otherEnd).querySelector(".nmm-title")), "touch");
+      const { relation } = arrow();
+      const saved = await read();
+      check(relation.source === "other-start" && /^nmm-/.test(relation.target) && relation.label === "Follow-up" &&
+        saved.includes("- Other end ^" + relation.target), "The end or label was not saved to Markdown");
+      const { left, top } = view.canvas.getBoundingClientRect();
+      await dragEnd("target", [left + 5, top + 5], "mouse");
+      check(await read() === saved, "Releasing an endpoint on empty canvas changed the note");
     },
 
     async "Fold and re-expand weak arrows in both layering modes"() {
@@ -694,7 +1327,7 @@
       await fold();
       const rect = view.canvas.getBoundingClientRect();
       clickContext(view.canvas, rect.x + 10, rect.y + 10);
-      (await menuItem("Arrows: Top")).click();
+      (await menuItem("Arrows on top")).click();
       check(getComputedStyle(label()).display !== "none" && Number(getComputedStyle(view.arrowOverlay).zIndex) >
         Number(getComputedStyle(card(view, "branch")).zIndex), "Top mode did not raise the arrow layer");
       await fold();
@@ -714,7 +1347,6 @@
     return [...results, "FAIL " + (error.stack || error.message)].join("\n");
   } finally {
     if (modal?.isConnected) key(modal, "Escape");
-    workspace.getLeavesOfType("notmindmap-reference")[0]?.detach();
     tab.detach();
     if (previous?.parent) workspace.setActiveLeaf(previous, { focus: true });
     for (const file of fixtures) if (vault.getFileByPath(file.path) === file) await vault.trash(file, true);

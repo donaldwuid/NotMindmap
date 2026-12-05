@@ -8,12 +8,12 @@ Run `node test.cjs` from the repository root with Node.js 24. No package install
 
 1. Create or open a test vault in Obsidian Desktop. Use the default `.obsidian` configuration folder.
 2. Create `.obsidian/plugins/notmindmap/` in that vault and copy `main.js`, `manifest.json`, and `styles.css` from the repository into it.
-3. In Obsidian, enable **NotMindmap** under **Settings → Community plugins**. Reopen Obsidian if it has not picked up the new plugin files. For a manual check, copy the repository's `Demo.md` into the vault and run **NotMindmap: Open as mind map** from the command palette.
+3. In Obsidian, enable **NotMindmap** under **Settings → Community plugins**. Reopen Obsidian if it has not picked up the new plugin files. For a manual check, copy the repository's `Demo.md` into the vault and run **NotMindmap: Enter mind map mode** from the command palette.
 4. Enable and register the Obsidian CLI in **Settings → General**. Verify that `obsidian help` works in your terminal.
 
 ## Run the full regression suite
 
-Keep the test vault open, close any **Mind map reference** pane, and run this from the repository root after changes to plugin behavior and before a release. Substitute your vault's name and absolute path.
+Keep the test vault open and run this from the repository root. Substitute your vault's name and absolute path.
 
 ```sh
 node test.cjs --install --vault "Test vault" --vault-path "/path/to/Test vault"
@@ -23,4 +23,4 @@ The command runs the build and source tests, verifies the open vault path, insta
 
 UI tests assert DOM and SVG state, hit testing, and saved Markdown after synthetic click, keyboard, and drag events in the running app. Use the demo for manual checks of pointer feel and visual appearance.
 
-The full command also runs touch regressions for pan, pinch, canceled gestures, node movement, and multi-selection. It uses Obsidian's `dev:cdp` command to send browser-level taps and long presses in a phone-sized viewport and checks menu activation, selection, arrow creation, and edits saved to Markdown. The test restores desktop emulation and removes its test note. Native iOS and Android behavior, including the system keyboard and image clipboard, needs device coverage.
+The full command also runs touch regressions for pan, pinch, canceled gestures, node movement, and multi-selection. It uses Obsidian's `dev:cdp` command to send browser-level taps, drags, and long presses in a phone-sized viewport and checks menu activation, selection, arrow creation, edits saved to Markdown, and reference preview resizing and dismissal. The test restores desktop emulation and removes its test note. Native iOS and Android behavior, including the system keyboard and image clipboard, needs device coverage.

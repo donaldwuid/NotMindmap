@@ -2,18 +2,18 @@
 
 > NotMindmap is not mindmap but markdown!
 
-Edit your Obsidian notes as mind maps on desktop and mobile. Switch between Markdown and the map as you work. Both views save every edit to the same Markdown file.
+Edit your Obsidian notes as mind maps on desktop and mobile. Your Markdown defines the node hierarchy through headings, lists, and content blocks, and the map renders that structure. Switch between views as you work, with every edit saved to the same Markdown file.
 
 ![The same Obsidian note shown side by side as Markdown and as a NotMindmap mind map](assets/demo.png)
 
 ## Features
 
-- **Desktop and mobile.** Build and rearrange branches with keyboard shortcuts and drag-and-drop on desktop. On mobile, pan and zoom with touch gestures and open editing actions with a long press.
-- **Editable tables.** Edit cells in the map and drag rows or columns to reorder them. Preview a sort in the map and save the sorted order to Markdown when you want.
-- **Summaries.** Add an editable summary to a branch or a selection of nodes. A branch summary stays visible when the branch is folded.
-- **Labeled cross-links.** Draw arrows between related nodes while keeping each node in its place in the outline.
-- **Tools for larger maps.** Fold branches, focus on a single branch, or search across the map, including folded nodes. Undo and redo edits as you organize.
-- **Rich node content.** Use Markdown formatting and LaTeX, and paste and resize images in the map.
+- **Boundaries.** Group related nodes and optionally label what they have in common. The boundary follows its member nodes as the map lays them out.
+- **Summaries and labeled cross-links.** Capture the takeaway from a branch or a selection, and show how ideas in different branches relate. A branch summary stays visible when the branch is folded.
+- **Reference previews.** Read a linked note or passage beside the map. Use the linked note's own table of contents to explore its context, then return to the branch you were reading. Each open map keeps its own preview.
+- **Branch focus.** Set the rest of the map aside while reading a branch, then return to your previous view. Search also finds nodes inside folded branches.
+- **Editable tables.** Compare values while keeping the header and first column in view as you scroll a large table. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown.
+- **Desktop and mobile.** Rearrange branches with drag-and-drop, use keyboard shortcuts on desktop, and edit Markdown formatting, LaTeX, and images in the map.
 
 ## Installation
 
@@ -23,9 +23,9 @@ You can also copy `main.js`, `manifest.json`, and `styles.css` from the GitHub r
 
 ## Usage
 
-Open a Markdown note (or copy [the demo note](Demo.md) into your vault), then run **NotMindmap: Open as mind map** from the command palette. Select **Markdown** in the toolbar to switch back.
+Open a Markdown note (or copy [the demo note](Demo.md) into your vault), then run **NotMindmap: Enter mind map mode** from the command palette. Select **← Markdown** in the toolbar to switch back.
 
-On mobile, drag the canvas to pan and pinch to zoom. Press and hold a node or the canvas for actions. To draw an arrow, hold the starting node, choose **Add arrow to another node**, and tap the destination.
+On mobile, press and hold a node or the canvas for actions.
 
 See [development and testing](tests/README.md) to build NotMindmap from a checkout and run its regression tests.
 

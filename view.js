@@ -1,7 +1,7 @@
 "use strict";
 
-const { FileView, ItemView, Notice, Plugin, MarkdownRenderer, Component, Modal, SuggestModal, Menu, Platform, parseLinktext, parseYaml, resolveSubpath, setIcon } = require("obsidian");
-const { Document, ARROWS, SUMMARIES, cellText, commonAncestor } = require("./markdown");
+const { FileView, Notice, Plugin, MarkdownRenderer, Component, Modal, SuggestModal, Menu, Platform, parseLinktext, parseYaml, resolveSubpath, addIcon, setIcon } = require("obsidian");
+const { Document, ARROWS, SUMMARIES, cellText, commonAncestor, boundaryComponents } = require("./markdown");
 
 const VIEW = "notmindmap";
 const REFERENCE_VIEW = "notmindmap-reference";
@@ -9,8 +9,8 @@ const SVG = "http://www.w3.org/2000/svg";
 const HOLD_MS = 500;
 const TOUCH_SLOP = 9;
 const ARROW_MODES = {
-  bottom: "Bottom",
-  top: "Top",
+  bottom: "Arrows below nodes",
+  top: "Arrows on top",
 };
 const markdownReturn = new WeakMap();
 const markdownScroll = new WeakMap();
@@ -50,51 +50,65 @@ class MindMapView extends FileView {
     this.touchUI = Platform.isMobile || this.contentEl.ownerDocument.defaultView.matchMedia("(pointer: coarse)").matches;
     this.contentEl.classList.toggle("nmm-touch", this.touchUI);
     this.toolbar = this.contentEl.createDiv("nmm-toolbar");
-    const markdown = this.button(this.toolbar, "Markdown", () => this.openMarkdown(), "Back to Markdown");
+    const markdown = this.button(this.toolbar, "← Markdown", () => this.openMarkdown(), "Back to Markdown");
     markdown.classList.add("nmm-markdown-button");
-    setIcon(markdown.createSpan("nmm-toolbar-icon"), "file-text");
-    markdown.prepend(markdown.lastElementChild);
 
-    const editing = this.toolbar.createDiv({ cls: "nmm-tool-group", attr: { role: "group", "aria-label": "Edit history" } });
+    const editing = this.toolbar.createDiv({ cls: "nmm-tool-group nmm-history-tools", attr: { role: "group", "aria-label": "Edit history" } });
     this.undoButton = this.toolbarIcon(editing, "undo-2", "Undo", () => this.stepHistory(false));
     this.redoButton = this.toolbarIcon(editing, "redo-2", "Redo", () => this.stepHistory(true));
     this.updateHistoryButtons();
 
-    const navigation = this.toolbar.createDiv({ cls: "nmm-tool-group", attr: { role: "group", "aria-label": "Navigation" } });
-    this.toolbarIcon(navigation, "search", "Find nodes", () => this.findNode());
-    this.backButton = this.toolbarIcon(navigation, "arrow-left", "Back to previous view", () => this.restoreView("searchReturn"));
+    const search = this.toolbar.createDiv({ cls: "nmm-tool-group", attr: { role: "group", "aria-label": "Search" } });
+    this.toolbarIcon(search, "search", "Find nodes", () => this.findNode());
+    this.backButton = this.toolbarIcon(search, "arrow-left", "Back to previous view", () => this.restoreView("searchReturn"));
     this.backButton.hidden = true;
-    this.exitFocusButton = this.button(navigation, "Exit branch focus", () => this.restoreView("branchReturn"));
-    this.exitFocusButton.hidden = true;
-    const zoom = this.toolbar.createDiv({ cls: "nmm-tool-group nmm-zoom-tools", attr: { role: "group", "aria-label": "Canvas" } });
-    this.toolbarIcon(zoom, "locate-fixed", "Recenter map", () => this.recenter());
+
+    const folding = this.toolbar.createDiv({ cls: "nmm-tool-group", attr: { role: "group", "aria-label": "Folding" } });
+    this.collapseAllButton = this.toolbarIcon(folding, "chevrons-down-up", "Collapse all", () => this.setAllFolds(true));
+    this.expandAllButton = this.toolbarIcon(folding, "chevrons-up-down", "Expand all", () => this.setAllFolds(false));
+
+    const arrows = this.toolbar.createDiv("nmm-tool-group");
+    this.arrowLayerButton = this.toolbarIcon(arrows, "nmm-arrow", "Show arrows on top", () =>
+      this.setArrowMode(this.arrowMode === "top" ? "bottom" : "top"));
+    this.arrowLayerButton.classList.add("nmm-arrow-layer");
+    this.updateArrowLayerButton();
+
+    const focus = this.toolbar.createDiv("nmm-tool-group");
+    this.focusButton = this.toolbarIcon(focus, "scan", "Focus branch", () => {
+      if (this.branchReturn) this.restoreView("branchReturn");
+      else if (this.selected.size === 1) this.focusBranch(this.selected.values().next().value);
+    });
+    this.updateFocusButton();
+
+    const camera = this.toolbar.createDiv("nmm-tool-group");
+    this.toolbarIcon(camera, "locate-fixed", "Recenter map", () => this.recenter());
+    const zoom = this.toolbar.createDiv({ cls: "nmm-tool-group nmm-zoom-tools", attr: { role: "group", "aria-label": "Zoom" } });
     this.button(zoom, "−", () => this.setZoom(this.zoom / 1.15), "Zoom out");
     this.zoomButton = this.button(zoom, "100%", () => this.setZoom(1), "Reset zoom");
     this.button(zoom, "+", () => this.setZoom(this.zoom * 1.15), "Zoom in");
-    const view = this.toolbar.createDiv({ cls: "nmm-tool-group nmm-view-tools", attr: { role: "group", "aria-label": "View state" } });
-    this.arrowModeButton = this.button(view, "", () => {
-      const menu = new Menu();
-      this.addArrowModeItems(menu);
-      const rect = this.arrowModeButton.getBoundingClientRect();
-      menu.showAtPosition({ x: rect.left, y: rect.bottom });
-    }, "Arrow display mode");
-    this.arrowModeButton.classList.add("nmm-arrow-mode-button");
-    this.arrowModeButton.setAttribute("aria-haspopup", "menu");
-    this.updateArrowModeButton();
-    const touchTools = this.toolbar.createDiv("nmm-tool-group nmm-touch-tools");
-    const more = this.toolbarIcon(touchTools, "ellipsis", "Map actions", () => {
-      const box = more.getBoundingClientRect();
-      this.canvasMenu({ clientX: box.left, clientY: box.bottom }, true);
-    });
-    this.touchHint = this.toolbar.createSpan({ cls: "nmm-touch-hint", attr: { role: "status" } });
-    this.touchCancel = this.button(this.toolbar, "Cancel", () => this.resetTouchMode());
-    this.touchCancel.classList.add("nmm-touch-cancel");
-    this.touchCancel.hidden = true;
+    if (this.touchUI) {
+      const selection = this.toolbar.createDiv("nmm-tool-group");
+      this.selectModeButton = this.toolbarIcon(selection, "square-dashed", "Select multiple nodes", () => this.toggleTouchSelection());
+      this.selectModeButton.setAttribute("aria-pressed", "false");
+    }
     this.status = this.toolbar.createSpan("nmm-status");
     this.status.setAttribute("role", "status");
-    this.canvas = this.contentEl.createDiv({ cls: "nmm-canvas", attr: { "data-ignore-swipe": "true" } });
+    const layout = this.contentEl.createDiv("nmm-map-layout");
+    this.canvas = layout.createDiv({ cls: "nmm-canvas", attr: { "data-ignore-swipe": "true" } });
+    const reference = layout.createEl("aside", { cls: "nmm-reference", attr: { hidden: true, "aria-label": "NotMindmap Side Panel" } });
+    this.reference = this.addChild(new ReferencePreview(this.app, reference));
+    const dismissReference = event => {
+      if (reference.contains(event.target)) return;
+      const link = event.target.closest("a.internal-link");
+      if (!link || !this.canvas.contains(link)) this.closeReference();
+    };
+    this.contentEl.addEventListener("pointerdown", dismissReference, true);
+    this.contentEl.addEventListener("click", dismissReference, true);
+    this.updateThemeColors();
+    this.registerEvent(this.app.workspace.on("css-change", () => this.updateThemeColors()));
     this.canvas.tabIndex = -1;
     this.canvas.addEventListener("pointerdown", event => {
+      this.panDragged = false;
       this.lastCanvasPointer = event.pointerType;
       if (event.pointerType === "touch") this.startTouch(event);
       else this.startCanvasGesture(event);
@@ -118,6 +132,12 @@ class MindMapView extends FileView {
       }
     }, true);
     this.canvas.addEventListener("contextmenu", event => {
+      if (event.button === 2 && (this.deferPanMenu || this.panDragged)) {
+        this.deferPanMenu?.(event);
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (!event.isTrusted || event.target.closest("input, textarea, [contenteditable]")) return;
       if (event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents ||
           this.lastCanvasPointer === "touch") {
@@ -141,15 +161,63 @@ class MindMapView extends FileView {
     });
     this.surface = this.canvas.createDiv("nmm-surface");
     this.stage = this.surface.createDiv("nmm-stage");
+    const overlay = this.canvas.createDiv("nmm-canvas-tools");
+    overlay.addEventListener("pointerdown", event => event.stopPropagation());
+    const touchPrompt = overlay.createDiv("nmm-relation-tools");
+    this.touchHint = touchPrompt.createSpan({ cls: "nmm-touch-hint", attr: { role: "status" } });
+    this.touchCancel = this.button(touchPrompt, "Cancel", () => this.resetTouchMode());
+    this.touchCancel.hidden = true;
+    const selectionTools = overlay.createDiv({ cls: "nmm-relation-tools nmm-selection-tools", attr: { hidden: true } });
+    this.selectionActions = this.button(selectionTools, "Actions", () => {
+      const menu = new Menu();
+      if (this.addSelectionItems(menu)) this.showMenuAtButton(menu, this.selectionActions);
+    });
+    this.selectionActions.setAttribute("aria-haspopup", "menu");
+    this.boundaryTools = overlay.createDiv({ cls: "nmm-relation-tools", attr: { hidden: true } });
+    this.boundaryTools.createSpan("nmm-boundary-hint");
+    this.boundaryDone = this.button(this.boundaryTools, "Done", () => this.saveBoundaryMembers());
+    this.button(this.boundaryTools, "Cancel", () => this.cancelBoundaryEdit());
+    this.boundaryForm = overlay.createEl("form", { cls: "nmm-relation-tools", attr: { hidden: true } });
     this.svg = document.createElementNS(SVG, "svg");
     this.svg.classList.add("nmm-lines");
     this.stage.append(this.svg);
     this.tree = this.stage.createDiv("nmm-tree");
+    this.boundaryBorders = document.createElementNS(SVG, "svg");
+    this.boundaryBorders.classList.add("nmm-lines", "nmm-boundary-borders");
+    this.stage.insertBefore(this.boundaryBorders, this.svg);
+    this.boundaryLabels = this.stage.createDiv("nmm-boundary-labels");
     this.arrowOverlay = document.createElementNS(SVG, "svg");
     this.arrowOverlay.classList.add("nmm-lines", "nmm-arrow-overlay");
     this.stage.append(this.arrowOverlay);
     this.arrowLabels = this.stage.createDiv("nmm-arrow-labels");
+    this.arrowHandles = document.createElementNS(SVG, "svg");
+    this.arrowHandles.classList.add("nmm-lines", "nmm-arrow-handles");
+    this.stage.append(this.arrowHandles);
     this.registerDomEvent(this.tree.ownerDocument.defaultView, "keydown", event => {
+      if (event.key === "Escape" && this.cancelBoundaryResize) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.cancelBoundaryResize();
+        return;
+      }
+      if (this.boundaryDraft && event.target.closest?.(".nmm") === this.contentEl &&
+          !event.target.closest("input, textarea, [contenteditable]")) {
+        const title = event.target.closest?.(".nmm-title");
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          this.cancelBoundaryEdit();
+        } else if (title === event.target && (event.key === " " || event.key === "Enter")) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          title.click();
+        } else if (event.key === "Delete" || (event.ctrlKey || event.metaKey) &&
+            ["c", "x", "v", "z", "y"].includes(event.key.toLowerCase())) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
       const shortcut = event.key.toLowerCase();
       const onNode = event.target.matches?.(".nmm-title") && this.tree.contains(event.target);
       if ((onNode || event.target === this.canvas) && this.selected.size && (event.ctrlKey || event.metaKey) &&
@@ -163,8 +231,21 @@ class MindMapView extends FileView {
         if (shortcut === "v") {
           if (nodes.length === 1) void this.pasteNodes(this.doc, nodes[0]);
           else new Notice("NotMindmap · Select one node to paste into.");
-        } else if (shortcut === "x") void this.deleteNodes(this.doc, nodes, true);
+        } else if (shortcut === "x") void this.cutNodes(this.doc, nodes);
         else this.copyNodes(this.doc, nodes);
+        return;
+      }
+      const boundaryControl = event.key === "Delete" && event.target.closest?.("[data-boundary]");
+      const onBoundary = boundaryControl && this.canvas.contains(boundaryControl) &&
+        boundaryControl.dataset.boundary === String(this.activeBoundary);
+      if (event.key === "Delete" && this.doc?.boundaries[this.activeBoundary] && (event.target === this.canvas || onBoundary) &&
+          !this.cancelBoundaryResize && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) {
+          this.canvas.focus({ preventScroll: true });
+          void this.saveBoundary(this.doc, this.activeBoundary, null);
+        }
         return;
       }
       if (event.key === "Delete" && event.target === this.canvas && this.selected.size &&
@@ -195,7 +276,9 @@ class MindMapView extends FileView {
     this.observer = new ResizeObserver(() => this.requestDraw());
     this.observer.observe(this.tree);
     this.observer.observe(this.canvas);
+    this.cardObserver = new ResizeObserver(() => this.requestDraw());
     this.register(() => this.observer.disconnect());
+    this.register(() => this.cardObserver.disconnect());
     this.registerEvent(this.app.vault.on("modify", file => {
       if (file === this.file) void this.reload();
     }));
@@ -209,7 +292,58 @@ class MindMapView extends FileView {
     await this.reload(file);
   }
 
+  updateThemeColors() {
+    const document = this.canvas.ownerDocument;
+    const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!context) return;
+    const probe = this.canvas.createSpan({ attr: { hidden: true } });
+    const readColor = (value, element = probe) => {
+      if (value) element.style.color = value;
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = document.defaultView.getComputedStyle(element).color;
+      context.fillRect(0, 0, 1, 1);
+      return context.getImageData(0, 0, 1, 1).data;
+    };
+    try {
+      const accent = readColor("var(--nmm-line)");
+      const rootFill = readColor("var(--nmm-root-fill)");
+      const rgb = color => "rgb(" + [...color].slice(0, 3).map(Math.round).join(" ") + ")";
+      this.contentEl.style.setProperty("--nmm-root-text", rgb(contrastingColor(accent, [luminance(rootFill)], 4.5)));
+      const base = readColor("var(--background-primary)");
+      const headings = this.canvas.createDiv({ cls: "markdown-preview-view markdown-rendered", attr: { hidden: true } });
+      const section = headings.createDiv("markdown-preview-section");
+      try {
+        for (let level = 1; level <= 6; level++) {
+          const heading = section.createEl("h" + level);
+          const color = readColor(null, heading);
+          const title = "--nmm-h" + level;
+          this.contentEl.style.setProperty(title + "-color", rgb(color));
+          const tint = mixColor(base, color, .25);
+          const background = contrastingColor(tint, [luminance(color)], 4.5);
+          this.contentEl.style.setProperty(title + "-root-fill", rgb(background));
+        }
+      } finally {
+        headings.remove();
+      }
+      const canvas = readColor(document.defaultView.getComputedStyle(this.canvas).backgroundColor);
+      const fill = readColor("var(--nmm-boundary-fill)");
+      const tinted = mixColor(canvas, fill, fill[3] / 255);
+      const backgrounds = [luminance(canvas), luminance(tinted)];
+      for (const role of ["arrow", "summary", "boundary"]) {
+        const color = readColor("var(--nmm-" + role + "-theme)");
+        const adjusted = contrastingColor(color, backgrounds);
+        const property = "--nmm-" + role;
+        if (adjusted === color && color[3] === 255) this.contentEl.style.removeProperty(property);
+        else this.contentEl.style.setProperty(property, rgb(adjusted));
+      }
+    } finally {
+      probe.remove();
+    }
+  }
+
   async onUnloadFile() {
+    this.closeReference();
+    this.cancelBoundaryResize?.();
     this.stopCameraPan();
     this.clearArrowHover();
     this.version++;
@@ -218,20 +352,30 @@ class MindMapView extends FileView {
     this.clearTouch();
     this.clearRenderers();
     this.doc = null;
+    this.boundaryForm.hidden = true;
+    this.boundaryForm.empty();
+    this.cancelBoundaryEdit(false);
+    this.activeBoundary = null;
     this.undoStack.length = this.redoStack.length = 0;
     this.updateHistoryButtons();
     this.branchFocus = this.branchReturn = this.searchReturn = this.cameraAnchor = null;
-    this.backButton.hidden = this.exitFocusButton.hidden = true;
+    this.backButton.hidden = true;
+    this.updateFocusButton();
     this.selectedArrow = null;
     this.arrowEndpoint = null;
     this.arrowPaths.clear();
+    this.cardObserver.disconnect();
     this.tree?.empty();
     this.svg?.replaceChildren();
     this.arrowOverlay?.replaceChildren();
+    this.arrowHandles?.replaceChildren();
     this.arrowLabels?.empty();
+    this.boundaryBorders?.replaceChildren();
+    this.boundaryLabels?.empty();
   }
 
   async onClose() {
+    this.closeReference();
     this.stopCameraPan();
     this.clearArrowHover();
     this.version++;
@@ -305,10 +449,13 @@ class MindMapView extends FileView {
     if (event.button !== 0) return;
     this.suppressTouchClick = false;
     const target = event.target;
-    const handle = target.closest(".nmm-table-grip, .nmm-image-handle");
+    const handle = target.closest(".nmm-table-grip, .nmm-image-handle, .nmm-boundary-handle");
     if (handle || target.closest("input, textarea, [contenteditable]")) return;
+    const tableScroll = target.closest(".nmm-table-scroll");
+    if (!this.touchPoints.size && tableScroll &&
+        (tableScroll.scrollHeight > tableScroll.clientHeight || tableScroll.scrollWidth > tableScroll.clientWidth)) return;
     if (!this.touchPoints.size && target.closest("button, a") &&
-        !target.closest(".nmm-arrow-label")) return;
+        !target.closest(".nmm-arrow-label, .nmm-boundary-label")) return;
 
     this.stopCameraPan();
     const point = { x: event.clientX, y: event.clientY };
@@ -325,11 +472,17 @@ class MindMapView extends FileView {
     const card = target.closest(".nmm-card");
     const node = [...this.cards].find(([, element]) => element === card)?.[0];
     const onArrow = target.closest(".nmm-arrow-hit, .nmm-arrow-label");
+    const onBoundary = target.closest("[data-boundary]");
+    const boundaryDoc = onBoundary && this.doc;
     const gesture = this.touchGesture = { start: point, target, dragged: false };
-    if (this.arrowOrigin || this.touchMode === "move" || target.closest(".nmm-table-wrap")) return;
+    if (this.arrowOrigin || this.touchMode === "move" || this.boundaryDraft || target.closest(".nmm-table-wrap")) return;
     gesture.openMenu = () => {
-      if (!target.isConnected) return;
       const position = { clientX: point.x, clientY: point.y };
+      if (onBoundary) {
+        if (this.doc === boundaryDoc) this.boundaryMenu(Number(onBoundary.dataset.boundary), position, true);
+        return;
+      }
+      if (!target.isConnected) return;
       if (onArrow) {
         const arrow = [...this.arrowPaths.values()].find(({ hit, label }) => onArrow === hit || onArrow === label);
         if (arrow) this.arrowMenu(arrow.relation, position, true);
@@ -400,7 +553,7 @@ class MindMapView extends FileView {
       }
       if (!gesture.canceled && !gesture.pinched && gesture.held) {
         // Let the browser finish dispatching the touch-generated click before opening Obsidian's menu.
-        this.touchMenu = setTimeout(() => gesture.openMenu(), 0);
+        this.touchMenu = setTimeout(() => gesture.openMenu?.(), 0);
       }
       return;
     }
@@ -415,10 +568,11 @@ class MindMapView extends FileView {
       return;
     }
     if (gesture.dragged) return;
-    if (!gesture.target.closest(".nmm-card, .nmm-arrow-hit, .nmm-arrow-label")) {
+    if (!gesture.target.closest(".nmm-card, .nmm-arrow-hit, .nmm-arrow-label, [data-boundary]")) {
       const editor = this.canvas.ownerDocument.activeElement;
       if (editor?.matches("input, textarea") && this.canvas.contains(editor)) editor.blur();
-      if (!this.touchMode) {
+      if (!this.touchMode && !this.boundaryDraft) {
+        this.selectBoundary(null);
         this.selected.clear();
         this.selectedArrow = this.arrowEndpoint = null;
         this.updateSelection();
@@ -437,6 +591,7 @@ class MindMapView extends FileView {
 
   setTouchMode(mode, hint) {
     this.touchMode = mode;
+    this.selectModeButton?.setAttribute("aria-pressed", String(mode === "select"));
     this.touchHint.setText(hint);
     this.touchCancel.hidden = false;
   }
@@ -444,38 +599,59 @@ class MindMapView extends FileView {
   resetTouchMode() {
     if (this.touchMode === "move") this.clearDrop();
     this.touchMode = null;
+    this.selectModeButton?.setAttribute("aria-pressed", "false");
     this.touchHint.setText("");
     this.touchCancel.hidden = true;
     this.cancelDrag?.();
   }
 
+  toggleTouchSelection() {
+    if (this.boundaryDraft) return;
+    if (this.touchMode === "select") this.resetTouchMode();
+    else {
+      this.resetTouchMode();
+      this.setTouchMode("select", "Tap nodes to select them.");
+    }
+  }
+
   startCanvasGesture(event) {
+    const pan = event.button === 2;
+    if (pan && event.target.closest("input, textarea, [contenteditable]")) return;
     const onArrow = event.target.closest(".nmm-arrow-hit, .nmm-arrow-label");
+    const onBoundary = event.target.closest("[data-boundary]");
+    if (onBoundary && event.button !== 2) return;
+    if (event.button === 0 && !this.boundaryDraft) this.selectBoundary(null);
     if (event.button === 0 && !onArrow && (this.selectedArrow || this.arrowEndpoint)) {
       this.selectedArrow = null;
       this.arrowEndpoint = null;
       this.svg.querySelector(".nmm-arrow-hit:focus")?.blur();
       this.updateArrowHighlights();
     }
-    if (![0, 2].includes(event.button) || event.target.closest(".nmm-card, .nmm-fold") ||
-        (event.button === 0 && onArrow) || this.arrowOrigin) return;
+    if (!pan && (event.button !== 0 || event.target.closest(".nmm-card, .nmm-fold") || onArrow || this.arrowOrigin)) return;
     this.stopCameraPan();
     this.cancelCanvasGesture?.();
     const canvas = this.canvas;
-    const pan = event.button === 2;
+    const pointerEvents = pan ? canvas.ownerDocument : canvas;
     const origin = { x: event.clientX, y: event.clientY, left: this.pan.x, top: this.pan.y };
-    if (pan) this.panDragged = false;
     const rect = pan ? null : this.surface.createDiv("nmm-marquee");
     let dragged = false;
-    if (!pan && !(event.shiftKey || event.ctrlKey || event.metaKey)) this.selected.clear();
+    let pendingMenu;
+    if (pan) this.deferPanMenu = menu => { pendingMenu = menu; };
+    const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    if (!pan && !this.boundaryDraft && !additive) this.selected.clear();
     const move = next => {
       if (next.pointerId !== event.pointerId) return;
       if (Math.hypot(next.clientX - origin.x, next.clientY - origin.y) > 3) dragged = true;
       if (pan) {
+        if (!dragged) return;
+        if (!this.panDragged) {
+          this.panDragged = true;
+          if (next.type === "pointermove" && next.isTrusted) canvas.setPointerCapture(event.pointerId);
+          canvas.classList.add("nmm-panning");
+        }
         this.cameraAnchor = null;
         const dx = next.clientX - origin.x;
         const dy = next.clientY - origin.y;
-        this.panDragged = dragged;
         this.pan = { x: origin.left + dx, y: origin.top + dy };
         this.applyCamera();
         return;
@@ -487,28 +663,43 @@ class MindMapView extends FileView {
       const surface = this.surface.getBoundingClientRect();
       Object.assign(rect.style, { left: left - surface.left + "px", top: top - surface.top + "px",
         width: right - left + "px", height: bottom - top + "px" });
-      const picked = [...this.cards].filter(([, card]) => {
-        const box = card.getBoundingClientRect();
+      const intersects = element => {
+        const box = element.getBoundingClientRect();
         return box.left < right && box.right > left && box.top < bottom && box.bottom > top;
-      }).map(([node]) => node);
-      this.selected = new Set([...initial, ...picked]);
-      this.updateSelection();
+      };
+      const picked = [];
+      for (const [node, card] of this.cards) {
+        if (intersects(card)) picked.push(node);
+        const pill = card.querySelector(":scope > .nmm-node-actions > .nmm-fold");
+        if (!draft && dragged && pill && intersects(pill)) picked.push(...this.foldedMembers(node));
+      }
+      if (draft) {
+        if (dragged && this.boundaryDraft === draft) this.updateBoundaryDraft(new Set([...initial, ...picked]));
+      } else {
+        this.selected = new Set([...initial, ...picked]);
+        this.updateSelection();
+      }
     };
-    const initial = [...this.selected];
+    const draft = this.boundaryDraft;
+    const initial = draft ? (additive ? [...draft.members] : []) : [...this.selected];
     const cancel = () => {
       canvas.classList.remove("nmm-panning", "nmm-selecting");
-      canvas.removeEventListener("pointermove", move);
+      pointerEvents.removeEventListener("pointermove", move);
       canvas.removeEventListener("lostpointercapture", cancel);
-      canvas.removeEventListener("pointerup", stop);
-      canvas.removeEventListener("pointercancel", cancel);
+      pointerEvents.removeEventListener("pointerup", stop);
+      pointerEvents.removeEventListener("pointercancel", cancel);
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       rect?.remove();
       this.cancelCanvasGesture = null;
+      if (pan) this.deferPanMenu = null;
     };
     const stop = next => {
       if (next.pointerId !== event.pointerId) return;
       move(next);
       cancel();
+      if (pan && !dragged && pendingMenu?.target.isConnected) {
+        pendingMenu.target.dispatchEvent(new MouseEvent("contextmenu", pendingMenu));
+      }
       const editor = canvas.ownerDocument.activeElement;
       if (!pan && !dragged && editor?.matches(".nmm-inline-edit") && canvas.contains(editor)) {
         editor.blur();
@@ -516,18 +707,27 @@ class MindMapView extends FileView {
       if (!pan && dragged) canvas.focus({ preventScroll: true });
     };
     event.preventDefault();
-    canvas.setPointerCapture(event.pointerId);
-    canvas.classList.add(pan ? "nmm-panning" : "nmm-selecting");
-    canvas.addEventListener("pointermove", move);
+    if (!pan) {
+      canvas.setPointerCapture(event.pointerId);
+      canvas.classList.add("nmm-selecting");
+    }
+    pointerEvents.addEventListener("pointermove", move);
     canvas.addEventListener("lostpointercapture", cancel);
-    canvas.addEventListener("pointerup", stop);
-    canvas.addEventListener("pointercancel", cancel);
+    pointerEvents.addEventListener("pointerup", stop);
+    pointerEvents.addEventListener("pointercancel", cancel);
     this.cancelCanvasGesture = cancel;
     this.updateSelection();
   }
 
   onCanvasWheel(event) {
-    if (!event.ctrlKey && event.target.closest("textarea")) return;
+    if (!event.ctrlKey) {
+      if (event.target.closest("textarea")) return;
+      const tableScroll = event.target.closest(".nmm-table-scroll");
+      if (tableScroll && (event.shiftKey
+        ? tableScroll.scrollWidth > tableScroll.clientWidth
+        : (event.deltaX && tableScroll.scrollWidth > tableScroll.clientWidth) ||
+          (event.deltaY && tableScroll.scrollHeight > tableScroll.clientHeight))) return;
+    }
     this.stopCameraPan();
     event.preventDefault();
     this.cameraAnchor = null;
@@ -542,22 +742,25 @@ class MindMapView extends FileView {
 
   canvasMenu(event, touch = false) {
     const menu = new Menu();
-    this.addSelectionMenuItem(menu);
-    if (touch) menu.addItem(item => item.setTitle(this.touchMode === "select" ? "Finish selecting" : "Select multiple nodes")
-      .onClick(() => this.touchMode === "select" ? this.resetTouchMode() :
-        this.setTouchMode("select", "Tap nodes to select them, then hold to open actions.")));
-    menu.addItem(item => item.setTitle("Collapse all").onClick(() => this.setAllFolds(true)));
-    menu.addItem(item => item.setTitle("Expand all").onClick(() => this.setAllFolds(false)));
+    if (this.addSelectionItems(menu)) menu.addSeparator();
+    this.addViewItems(menu, event, touch);
+    this.showMapMenu(menu, event, touch);
+  }
+
+  addViewItems(menu, zoomAnchor, touch) {
+    if (touch && !this.boundaryDraft) menu.addItem(item => item.setTitle(this.touchMode === "select" ? "Finish selecting" : "Select multiple nodes")
+      .onClick(() => this.toggleTouchSelection()));
+    menu.addItem(item => item.setTitle("Collapse all").setIcon("chevrons-down-up").onClick(() => this.setAllFolds(true)));
+    menu.addItem(item => item.setTitle("Expand all").setIcon("chevrons-up-down").onClick(() => this.setAllFolds(false)));
     menu.addSeparator();
     this.addArrowModeItems(menu);
     if (this.branchReturn) menu.addItem(item => item.setTitle("Exit branch focus").onClick(() => this.restoreView("branchReturn")));
     if (this.searchReturn) menu.addItem(item => item.setTitle("Back to previous view").onClick(() => this.restoreView("searchReturn")));
     menu.addSeparator();
-    menu.addItem(item => item.setTitle("Recenter map").onClick(() => this.recenter()));
-    menu.addItem(item => item.setTitle("Zoom in").onClick(() => this.setZoom(this.zoom * 1.15, event)));
-    menu.addItem(item => item.setTitle("Zoom out").onClick(() => this.setZoom(this.zoom / 1.15, event)));
+    menu.addItem(item => item.setTitle("Recenter map").setIcon("locate-fixed").onClick(() => this.recenter()));
+    menu.addItem(item => item.setTitle("Zoom in").onClick(() => this.setZoom(this.zoom * 1.15, zoomAnchor)));
+    menu.addItem(item => item.setTitle("Zoom out").onClick(() => this.setZoom(this.zoom / 1.15, zoomAnchor)));
     menu.addItem(item => item.setTitle("Reset zoom").onClick(() => this.setZoom(1)));
-    this.showMapMenu(menu, event, touch);
   }
 
   showMapMenu(menu, event, touch) {
@@ -565,21 +768,28 @@ class MindMapView extends FileView {
     else menu.showAtMouseEvent(event);
   }
 
+  showMenuAtButton(menu, button) {
+    const rect = button.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom });
+  }
+
   addArrowModeItems(menu) {
     for (const [mode, label] of Object.entries(ARROW_MODES)) {
-      menu.addItem(item => item.setTitle("Arrows: " + label).setChecked(this.arrowMode === mode).onClick(() => {
-        this.arrowMode = mode;
-        this.updateArrowModeButton();
-        this.draw();
-      }));
+      menu.addItem(item => item.setTitle(label).setChecked(this.arrowMode === mode).onClick(() => this.setArrowMode(mode)));
     }
   }
 
-  updateArrowModeButton() {
-    const text = "Arrows: " + ARROW_MODES[this.arrowMode];
-    this.arrowModeButton.setText(text);
-    this.arrowModeButton.setAttribute("aria-label", text);
-    setIcon(this.arrowModeButton.createSpan("nmm-toolbar-icon"), "chevron-down");
+  setArrowMode(mode) {
+    if (this.arrowMode === mode) return;
+    this.arrowMode = mode;
+    this.updateArrowLayerButton();
+    this.draw();
+  }
+
+  updateArrowLayerButton() {
+    const top = this.arrowMode === "top";
+    this.arrowLayerButton.setAttribute("aria-pressed", String(top));
+    this.arrowLayerButton.title = top ? "Show arrows below nodes" : "Show arrows on top";
   }
 
   toolbarIcon(parent, icon, label, action) {
@@ -607,28 +817,53 @@ class MindMapView extends FileView {
     this.applyCamera();
   }
 
+  updateFocusButton() {
+    const focused = Boolean(this.branchReturn);
+    const label = focused ? "Exit branch focus" : "Focus branch";
+    this.focusButton.title = label;
+    this.focusButton.setAttribute("aria-label", label);
+    this.focusButton.setAttribute("aria-pressed", String(focused));
+    this.focusButton.disabled = !focused && (!this.doc || Boolean(this.boundaryDraft) ||
+      this.selected.size !== 1 || !this.cards.has(this.selected.values().next().value));
+  }
+
   updateSelection() {
+    this.updateFocusButton();
+    const actionsVisible = !this.boundaryDraft &&
+      (this.selected.size > 1 || [...this.selected].some(node => !this.cards.has(node)));
+    this.selectionActions.parentElement.hidden = !actionsVisible;
+    if (actionsVisible) this.selectionActions.setText("Actions · " + this.selected.size + " selected");
+    const boundary = this.doc?.boundaries[this.activeBoundary];
+    const members = this.boundaryDraft?.members ?? new Set(boundary?.members.map(id => this.doc.resolve(id)));
     for (const [node, card] of this.cards) {
-      const selected = this.selected.has(node);
+      const selected = !this.boundaryDraft && this.selected.has(node);
       card.classList.toggle("nmm-selected", selected);
+      card.classList.toggle("nmm-boundary-member", members.has(node));
+      const pill = card.querySelector(":scope > .nmm-node-actions > .nmm-fold");
+      if (pill) pill.classList.toggle("nmm-fold-selected",
+        !this.boundaryDraft && [...this.foldedMembers(node)].some(member => this.selected.has(member)));
       for (const button of card.querySelectorAll(":scope > .nmm-node-actions > .nmm-selected-action")) {
         button.hidden = !selected;
       }
     }
   }
 
-  addSelectionMenuItem(menu) {
+  addSelectionItems(menu) {
     const nodes = [...this.selected];
-    if (nodes.length < 2) return;
+    if (this.boundaryDraft || !nodes.length || (nodes.length === 1 && this.cards.has(nodes[0]))) return false;
     const doc = this.doc;
     const members = nodes.filter(node => !this.summaryTargets.has(node));
-    if (members.length > 1) menu.addItem(item => item.setTitle("Summarize selected nodes (" + members.length + ")")
-      .onClick(() => this.summarizeSelection(doc, members)));
-    menu.addItem(item => item.setTitle("Copy selected branches").onClick(() => this.copyNodes(doc, nodes)));
-    menu.addItem(item => item.setTitle("Cut selected branches").onClick(() => this.deleteNodes(doc, nodes, true)));
+    menu.addItem(item => item.setTitle("Add boundary").setIcon("nmm-boundary").onClick(() => this.saveBoundary(doc, null, "", nodes)));
+    if (members.length > 1 || (nodes.length === 1 && members[0]?.children.length)) {
+      menu.addItem(item => item.setTitle("Summarize selection").setIcon("nmm-summary")
+        .onClick(() => this.summarizeSelection(doc, members)));
+    }
+    menu.addSeparator();
+    menu.addItem(item => item.setTitle("Cut").setIcon("scissors").onClick(() => this.cutNodes(doc, nodes)));
+    menu.addItem(item => item.setTitle("Copy").setIcon("copy").onClick(() => this.copyNodes(doc, nodes)));
     menu.addItem(item => item.setTitle("Delete selected nodes (" + nodes.length + ")")
       .onClick(() => this.deleteNodes(doc, nodes)));
-    menu.addSeparator();
+    return true;
   }
 
   async summarizeSelection(doc, nodes) {
@@ -638,9 +873,135 @@ class MindMapView extends FileView {
     if (title) this.editNode(title, added);
   }
 
+  selectBoundary(index) {
+    if (this.activeBoundary === index && index === null) return;
+    this.activeBoundary = index;
+    if (index !== null) this.selected.clear();
+    this.updateSelection();
+    for (const element of this.stage.querySelectorAll("[data-boundary]")) {
+      const active = Number(element.dataset.boundary) === index;
+      element.classList.toggle("nmm-boundary-active", active);
+      if (element.matches(".nmm-boundary-control")) element.hidden = !active;
+      if (element.matches(".nmm-boundary-label")) element.setAttribute("aria-pressed", String(active));
+    }
+  }
+
+  boundaryMenu(index, event, touch = false) {
+    if (this.boundaryDraft || !this.doc?.boundaries[index]) return;
+    const doc = this.doc;
+    this.selectBoundary(index);
+    const menu = new Menu();
+    menu.addItem(item => item.setTitle("Edit label").onClick(() => this.editBoundaryLabel(doc, index)));
+    menu.addItem(item => item.setTitle("Edit members").onClick(() => this.startBoundaryEdit(doc, index)));
+    menu.addItem(item => item.setTitle("Remove boundary").onClick(() => this.saveBoundary(doc, index, null)));
+    this.showMapMenu(menu, event, touch);
+  }
+
+  editBoundaryLabel(doc, index) {
+    if (this.doc !== doc) return;
+    const form = this.boundaryForm;
+    form.empty();
+    form.hidden = false;
+    form.onsubmit = null;
+    const input = form.createEl("input", { attr: { type: "text", placeholder: "Optional label", "aria-label": "Boundary label" } });
+    input.value = doc.boundaries[index].label;
+    const close = () => {
+      if (!form.contains(input)) return;
+      form.hidden = true;
+      form.empty();
+      form.onsubmit = null;
+      this.canvas.focus({ preventScroll: true });
+    };
+    this.button(form, "Cancel", close);
+    const save = form.createEl("button", { text: "Save label", attr: { type: "submit" } });
+    input.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    });
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      save.disabled = true;
+      if (await this.saveBoundary(doc, index, input.value.trim())) close();
+      else save.disabled = false;
+    };
+    input.focus({ preventScroll: true });
+    input.select();
+  }
+
+  async saveBoundary(doc, index, label, nodes) {
+    if (this.doc !== doc) {
+      this.showError(new Error("The note has changed. Open the boundary again."));
+      return false;
+    }
+    const saved = await this.mutate(updated => {
+      if (updated.source !== doc.source) throw new Error("The note changed while editing the boundary.");
+      const boundaries = [...updated.boundaries];
+      if (label === null) boundaries.splice(index, 1);
+      else {
+        const members = nodes ? [...nodes].sort((a, b) => a.line - b.line)
+          .map(node => updated.ensureId(this.nodeIn(updated, doc, node))) : boundaries[index].members;
+        boundaries[index ?? boundaries.length] = { label, members };
+      }
+      updated.setBoundaries(boundaries);
+    });
+    if (saved && this.doc) {
+      if (index === null) {
+        this.selected.clear();
+        this.updateSelection();
+      }
+      this.selectBoundary(label === null ? null : index);
+    }
+    return saved;
+  }
+
+  startBoundaryEdit(doc, index) {
+    if (this.doc !== doc) return;
+    this.boundaryForm.hidden = true;
+    this.boundaryForm.empty();
+    this.boundaryForm.onsubmit = null;
+    this.resetTouchMode();
+    this.boundaryDraft = { doc, index, members: new Set(doc.boundaries[index].members.map(id => doc.resolve(id)).filter(Boolean)) };
+    this.boundaryTools.hidden = false;
+    this.canvas.classList.add("nmm-editing-boundary");
+    this.updateBoundaryDraft(this.boundaryDraft.members);
+    this.canvas.focus({ preventScroll: true });
+  }
+
+  updateBoundaryDraft(members) {
+    this.boundaryDraft.members = members;
+    this.boundaryDone.disabled = !members.size;
+    this.boundaryTools.firstElementChild.setText("Edit boundary · " + members.size + " selected");
+    this.updateSelection();
+    this.drawBoundaries();
+  }
+
+  cancelBoundaryEdit(redraw = true) {
+    this.boundaryDraft = null;
+    this.boundaryTools.hidden = true;
+    this.canvas.classList.remove("nmm-editing-boundary");
+    if (redraw) {
+      this.updateSelection();
+      this.drawBoundaries();
+      this.canvas.focus({ preventScroll: true });
+    }
+  }
+
+  async saveBoundaryMembers() {
+    const draft = this.boundaryDraft;
+    if (!draft?.members.size || this.boundaryDone.disabled) return;
+    this.boundaryDone.disabled = true;
+    if (await this.saveBoundary(draft.doc, draft.index, draft.doc.boundaries[draft.index].label, draft.members)) {
+      if (this.boundaryDraft === draft) this.cancelBoundaryEdit();
+    } else if (this.boundaryDraft === draft) this.boundaryDone.disabled = !draft.members.size;
+  }
+
   focusNode(node) {
     const title = this.cards.get(node)?.querySelector(".nmm-title");
     if (!title) return;
+    this.selectBoundary(null);
     this.selected = new Set([node]);
     this.updateSelection();
     title.focus({ preventScroll: true });
@@ -937,11 +1298,20 @@ class MindMapView extends FileView {
   }
 
   render(doc, preservePosition = true) {
+    this.cancelBoundaryResize?.();
     this.cancelDrag?.();
     this.cancelCanvasGesture?.();
     this.clearTouch();
     this.clearDrop();
     const oldDoc = this.doc;
+    if (oldDoc && oldDoc !== doc) {
+      if (this.boundaryDraft) this.cancelBoundaryEdit(false);
+      if (this.activeBoundary != null) {
+        const previous = JSON.stringify(oldDoc.boundaries[this.activeBoundary]);
+        const same = doc.boundaries.findIndex(boundary => JSON.stringify(boundary) === previous);
+        this.activeBoundary = same < 0 ? null : same;
+      }
+    }
     const active = this.tree.ownerDocument.activeElement;
     const focused = [...this.cards].find(([, card]) => card.contains(active))?.[0];
     const anchor = focused || [...this.selected][0] || this.branchFocus || oldDoc?.roots[0];
@@ -966,6 +1336,7 @@ class MindMapView extends FileView {
     this.clearRenderers();
     this.renderers = this.addChild(new Component());
     this.doc = doc;
+    this.cardObserver.disconnect();
     this.cards.clear();
     this.groups = [];
     this.tree.empty();
@@ -990,7 +1361,13 @@ class MindMapView extends FileView {
     }
     this.summaryByNode = summaryByNode;
     this.summaryTargets = summaryTargets;
-    const ignored = doc.arrows.filter(entry => !doc.resolve(entry.source) || !doc.resolve(entry.target)).length;
+    const foldable = this.foldableNodes();
+    this.collapseAllButton.disabled = foldable.every(node => this.collapsed.has(node.id ?? node.line));
+    this.expandAllButton.disabled = foldable.every(node => !this.collapsed.has(node.id ?? node.line));
+    this.collapseAllButton.setAttribute("aria-pressed", String(foldable.length > 0 && this.collapseAllButton.disabled));
+    this.expandAllButton.setAttribute("aria-pressed", String(foldable.length > 0 && this.expandAllButton.disabled));
+    const ignored = doc.arrows.filter(entry => !doc.resolve(entry.source) || !doc.resolve(entry.target)).length +
+      doc.boundaries.filter(entry => entry.members.some(id => !doc.resolve(id))).length;
     this.status.setText(doc.frontmatterError?.message ||
       (broken + ignored ? (broken + ignored) + " relations refer to missing or invalid nodes." : ""));
     if (doc.roots.length === 0) this.tree.createDiv({ cls: "nmm-empty", text: "Add a heading or list item in Markdown." });
@@ -1004,8 +1381,16 @@ class MindMapView extends FileView {
       }
     }
     if (!this.branchFocus) for (const group of summaryByNode.get(null) || []) this.renderSummary(this.tree, group);
-    this.exitFocusButton.hidden = !this.branchReturn;
-    this.selected = new Set([...this.selected].filter(node => this.cards.has(node)));
+    for (const [node, card] of this.cards) {
+      if (node.heading || doc.boundaries.length) this.cardObserver.observe(card);
+    }
+    const represented = new Set(this.cards.keys());
+    for (const [node, card] of this.cards) {
+      if (card.querySelector(":scope > .nmm-node-actions > .nmm-fold")) {
+        for (const member of this.foldedMembers(node)) represented.add(member);
+      }
+    }
+    this.selected = new Set([...this.selected].filter(node => represented.has(node)));
     this.updateSelection();
     if (anchor && position) this.keepPosition(follow(anchor), position);
     this.draw();
@@ -1104,11 +1489,21 @@ class MindMapView extends FileView {
       count + 1 + this.hiddenCount(child), 0);
   }
 
+  *foldedMembers(node) {
+    for (const child of node.children) {
+      if (this.summaryTargets.has(child)) continue;
+      if (!this.cards.has(child)) yield child;
+      yield* this.foldedMembers(child);
+    }
+  }
+
+  foldableNodes() {
+    return this.doc.nodes.filter(node => node.children.some(child => !this.summaryTargets.has(child)));
+  }
+
   setAllFolds(collapsed) {
     if (!this.doc) return;
-    const keys = collapsed ? this.doc.nodes
-      .filter(node => node.children.some(child => !this.summaryTargets.has(child)))
-      .map(node => node.id ?? node.line) : [];
+    const keys = collapsed ? this.foldableNodes().map(node => node.id ?? node.line) : [];
     this.collapsed = new Set(keys);
     for (const saved of [this.branchReturn, this.searchReturn]) {
       if (saved) saved.collapsed = keys;
@@ -1138,6 +1533,7 @@ class MindMapView extends FileView {
 
   renderCard(parent, node, summary) {
     const doc = this.doc;
+    const leafBlock = node.paragraphEnd || node.tableEnd;
     const card = parent.createDiv({ cls: "nmm-card" + (summary ? " nmm-summary" : "") });
     if (!node.parent && !summary) card.classList.add("nmm-root");
     card.dataset.node = String(this.count++);
@@ -1150,27 +1546,43 @@ class MindMapView extends FileView {
         collapsed ? "Show " + count + " hidden nodes" : "Collapse branch");
       fold.classList.add(collapsed ? "nmm-fold" : "nmm-hover-fold");
       fold.setAttribute("aria-expanded", String(!collapsed));
+      if (collapsed) fold.addEventListener("contextmenu", event => {
+        if (!fold.classList.contains("nmm-fold-selected")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const menu = new Menu();
+        if (this.addSelectionItems(menu)) this.showMapMenu(menu, event);
+      });
       if (!collapsed && !this.touchUI) {
         fold.hidden = true;
         card.addEventListener("pointerenter", event => { if (event.pointerType !== "touch") fold.hidden = false; });
         card.addEventListener("pointerleave", event => { if (event.pointerType !== "touch") fold.hidden = true; });
       }
     }
-    if (!collapsed && !node.paragraphEnd) {
+    if (!collapsed && !node.tableEnd) {
       this.button(actions, "+", () => this.createChildNode(node), "Add child").classList.add("nmm-selected-action");
     }
     actions.addEventListener("contextmenu", event => event.stopPropagation());
     const row = card.createDiv("nmm-node-row");
     const title = row.createDiv({
       cls: "nmm-title",
-      attr: { tabindex: "0", role: "button", title: "Double-click or F2 to edit" +
-        (node.paragraphEnd ? "" : " · Tab for child") +
+      attr: { tabindex: "0", role: "button", title: (node.tableEnd ? "Select table" : "Double-click or F2 to edit") +
+        (node.tableEnd ? "" : " · Tab for child") +
         (summary ? "" : " · Enter for next sibling · Shift+Enter for previous sibling") },
     });
+    if (node.heading) {
+      title.classList.add("nmm-heading-title");
+      title.style.setProperty("--nmm-heading-color", "var(--nmm-h" + node.level + "-color)");
+      card.style.setProperty("--nmm-heading-root-fill", "var(--nmm-h" + node.level + "-root-fill)");
+      for (const property of ["font", "size", "weight", "style", "variant", "line-height"]) {
+        title.style.setProperty("--nmm-heading-" + property, "var(--h" + node.level + "-" + property + ")");
+      }
+    }
     const rendered = title.createDiv("nmm-node-text");
     const formatted = [node.text, ...node.detail].join("  \n");
     const embeds = doc.imageEmbeds(node);
-    void this.renderMarkdown(formatted || "Empty node", rendered).then(() => {
+    if (node.tableEnd) rendered.setText(node.text);
+    else void this.renderMarkdown(formatted || "Empty node", rendered).then(() => {
       if (this.doc !== doc || !rendered.isConnected || !embeds.length) return;
       const images = [...rendered.querySelectorAll("img")];
       if (images.length !== embeds.length) return;
@@ -1202,6 +1614,15 @@ class MindMapView extends FileView {
     });
     card.addEventListener("click", event => {
       if (event.target.closest("table, button, input, textarea, a, .nmm-table-wrap")) return;
+      if (this.boundaryDraft) {
+        const members = new Set(this.boundaryDraft.members);
+        if (members.has(node)) members.delete(node);
+        else members.add(node);
+        this.updateBoundaryDraft(members);
+        title.focus({ preventScroll: true });
+        return;
+      }
+      this.selectBoundary(null);
       if (this.arrowOrigin) {
         const origin = this.arrowOrigin;
         if (origin !== node) this.finishArrow(doc, origin, node);
@@ -1227,18 +1648,19 @@ class MindMapView extends FileView {
       if (this.arrowOrigin !== node) void this.finishArrow(doc, this.arrowOrigin, node);
     }, true);
     title.addEventListener("paste", event => {
-      if (!event.defaultPrevented && isImagePaste(event)) this.pasteImages(event, node);
+      if (!node.tableEnd && !event.defaultPrevented && isImagePaste(event)) this.pasteImages(event, node);
     });
     card.addEventListener("contextmenu", event => {
       if (event.target.closest("textarea, input, a, .nmm-table-wrap")) return;
       event.preventDefault();
       event.stopPropagation();
+      if (this.boundaryDraft) return;
       this.nodeMenu(node, event);
     });
     if (!summary) {
       title.draggable = !this.touchUI;
       title.addEventListener("dragstart", event => {
-        if (this.arrowOrigin || event.target !== title || !event.dataTransfer) { event.preventDefault(); return; }
+        if (this.boundaryDraft || this.arrowOrigin || event.target !== title || !event.dataTransfer) { event.preventDefault(); return; }
         this.moving = { node, doc };
         event.dataTransfer.setData("text/plain", node.text);
         event.dataTransfer.effectAllowed = "move";
@@ -1268,22 +1690,21 @@ class MindMapView extends FileView {
   }
 
   async openReference(link, newTab) {
-    const sourcePath = this.file.path;
+    const sourceFile = this.file;
+    const sourcePath = sourceFile.path;
     const { workspace, metadataCache } = this.app;
     const { path, subpath } = parseLinktext(link);
     const file = path ? metadataCache.getFirstLinkpathDest(path, sourcePath) : this.file;
     if (newTab || file?.extension !== "md") {
+      this.closeReference();
       await workspace.openLinkText(link, sourcePath, true);
       return;
     }
-    const leaf = workspace.getLeavesOfType(REFERENCE_VIEW)[0] || workspace.getRightLeaf(true);
-    if (!leaf) {
-      await workspace.openLinkText(link, sourcePath, true);
-      return;
-    }
-    await leaf.setViewState({ type: REFERENCE_VIEW, active: false });
-    await leaf.view.showReference(file, subpath);
-    await workspace.revealLeaf(leaf);
+    await this.reference.showReference(file, subpath);
+  }
+
+  closeReference() {
+    this.reference?.close();
   }
 
   pickReference(onPick, onClose) {
@@ -1399,13 +1820,13 @@ class MindMapView extends FileView {
       const b = card.getBoundingClientRect();
       const cy = (b.top + b.bottom) / 2;
       const step = 19 * this.zoom;
-      const canHaveChild = !node.paragraphEnd && (!dragged.heading || node.level < 6);
+      const canHaveChild = !node.paragraphEnd && !node.tableEnd && (!dragged.heading || node.level < 6);
       // The middle of a card is a direct child target. Its upper and lower
       // edges still serve as sibling insertion points.
       if (canHaveChild && x >= b.left && x <= b.right && Math.abs(y - cy) < b.height / 4) {
         return { node, placement: "child", score: 0 };
       }
-      if (!this.summaryTargets.has(node) && !(dragged.paragraphEnd && node.heading)) {
+      if (!this.summaryTargets.has(node) && !((dragged.paragraphEnd || dragged.tableEnd) && node.heading)) {
         const before = y < cy;
         const edge = before ? b.top : b.bottom;
         offer(node, before ? "before" : "after", Math.hypot(y - edge, gap(x, b.left, b.right) * 1.5));
@@ -1463,7 +1884,7 @@ class MindMapView extends FileView {
   handleNodeKey(event, title, node) {
     if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.key !== "Delete" && event.key !== "Enter" && event.key !== "F2" &&
-        (event.key !== "Tab" || event.shiftKey || node.paragraphEnd)) return;
+        (event.key !== "Tab" || event.shiftKey || node.tableEnd)) return;
     event.stopImmediatePropagation();
     event.preventDefault();
     if (event.key === "Delete") {
@@ -1475,8 +1896,8 @@ class MindMapView extends FileView {
 
   copyNodes(doc, nodes) {
     try {
-      branchClipboard = doc.copyBranches(doc.deletionPlan(nodes));
-      new Notice("NotMindmap · Copied " + branchClipboard.branches.length + " branch(es).");
+      branchClipboard = doc.copySelection(nodes);
+      new Notice("NotMindmap · Copied " + nodes.length + (nodes.length === 1 ? " node." : " nodes."));
     } catch (error) {
       this.showError(error);
     }
@@ -1490,7 +1911,21 @@ class MindMapView extends FileView {
     if (added && added !== true) this.revealNode(added, true);
   }
 
-  deleteNodes(doc, nodes, cut = false) {
+  async cutNodes(doc, nodes) {
+    const clipboard = doc.copySelection(nodes);
+    const result = await this.mutate(updated => {
+      if (updated.source !== doc.source) throw new Error("The note has changed. Try again.");
+      return updated.cutSelection(nodes.map(node => this.nodeIn(updated, doc, node)));
+    }, nodes[0]);
+    if (!result) return;
+    branchClipboard = { ...clipboard, cut: true };
+    this.selected.clear();
+    this.updateSelection();
+    if (result === true) this.canvas.focus({ preventScroll: true });
+    else this.focusNode(result);
+  }
+
+  deleteNodes(doc, nodes) {
     let plan;
     try {
       plan = doc.deletionPlan(nodes);
@@ -1499,7 +1934,6 @@ class MindMapView extends FileView {
       return;
     }
     const remove = async () => {
-      const clipboard = cut && { ...doc.copyBranches(plan), cut: true };
       const result = await this.mutate(updated => {
         if (updated.source !== doc.source) throw new Error("The note has changed. Try again.");
         updated.deleteBranches(plan);
@@ -1507,17 +1941,15 @@ class MindMapView extends FileView {
         return draft.nodes.findLast(item => item.line < plan.ranges[0][0])?.line ?? draft.nodes[0]?.line;
       }, nodes[0]);
       if (result) {
-        if (clipboard) branchClipboard = clipboard;
         this.selected.clear();
         this.updateSelection();
         if (result === true) this.canvas.focus({ preventScroll: true });
-        else if (cut) this.focusNode(result);
       }
     };
     const count = plan.removed.length;
     if (count <= 10 && !plan.hidden) return remove();
     const modal = new Modal(this.app);
-    const action = cut ? "Cut" : "Delete";
+    const action = "Delete";
     modal.setTitle(count > 10 ? action + " " + count + " nodes?" : action + " branch?");
     const message = count > 10 ? "This will remove " + count + " nodes from the note, including their descendants." : "";
     const hidden = plan.hidden ? "Markdown hidden in the mind map will also be removed from the note." : "";
@@ -1534,6 +1966,13 @@ class MindMapView extends FileView {
   }
 
   editNode(title, node, insertReference = false, caret) {
+    if (this.boundaryDraft) return;
+    if (node.tableEnd) {
+      const cell = this.cards.get(node)?.querySelector(".nmm-cell");
+      cell?.focus();
+      cell?.dispatchEvent(new Event("notmindmap-edit"));
+      return;
+    }
     if (title.querySelector("textarea")) return;
     const doc = this.doc;
     const original = title.firstElementChild;
@@ -1642,7 +2081,7 @@ class MindMapView extends FileView {
         resize();
       } else {
         event.preventDefault();
-        const placement = event.key === "Tab" && !event.shiftKey && !node.paragraphEnd ? "child" :
+        const placement = event.key === "Tab" && !event.shiftKey ? "child" :
           event.key === "Enter" && !this.summaryTargets.has(node) ? "sibling" : undefined;
         void finish(event.key !== "Escape", placement, true);
       }
@@ -1787,43 +2226,66 @@ class MindMapView extends FileView {
   }
 
   nodeMenu(node, event, touch = false) {
-    const { Menu } = require("obsidian");
     const doc = this.doc;
     const menu = new Menu();
-    this.addSelectionMenuItem(menu);
-    if (touch && this.touchMode !== "select") menu.addItem(item => item.setTitle("Select multiple nodes")
-      .onClick(() => this.setTouchMode("select", "Tap nodes to select them, then hold to open actions.")));
     const card = this.cards.get(node);
-    menu.addItem(item => item.setTitle("Edit node").onClick(() => this.editNode(card.querySelector(".nmm-title"), node)));
-    if (touch && !this.summaryTargets.has(node)) menu.addItem(item => item.setTitle("Move node").onClick(() => {
-      this.resetTouchMode();
-      this.moving = { node, doc };
-      this.setTouchMode("move", "Drag to place this node. Pinch to adjust the view.");
-    }));
-    menu.addItem(item => item.setTitle("Insert note link").onClick(() => this.editNode(card.querySelector(".nmm-title"), node, true)));
-    if (!node.paragraphEnd) menu.addItem(item => item.setTitle("Add child").onClick(() => this.createChildNode(node)));
-    menu.addItem(item => item.setTitle("Focus branch").onClick(() => this.focusBranch(node)));
-    if (!this.summaryTargets.has(node)) {
-      menu.addItem(item => item.setTitle("Add sibling above").onClick(() => this.addSibling(node, true)));
-      menu.addItem(item => item.setTitle("Add sibling below").onClick(() => this.addSibling(node, false)));
+    if (!this.selected.has(node)) {
+      this.selectBoundary(null);
+      this.selected = new Set([node]);
+      this.selectedArrow = null;
+      this.arrowEndpoint = node.id;
+      this.updateSelection();
+      this.updateArrowHighlights();
     }
-    if (this.hiddenCount(node)) {
-      const folded = this.collapsed.has(node.id || node.line);
-      menu.addItem(item => item.setTitle(folded ? "Expand branch" : "Collapse branch").onClick(() => this.toggleFold(node)));
+    const show = current => {
+      if (event) this.showMapMenu(current, event, touch);
+      else this.showMenuAtButton(current, card);
+    };
+    if (this.selected.has(node) && this.addSelectionItems(menu)) {
+      show(menu);
+      return;
     }
-    menu.addSeparator();
-    menu.addItem(item => item.setTitle("Add arrow to another node").onClick(() => this.chooseArrowTarget(node, undefined, touch)));
-    if (!node.paragraphEnd) menu.addItem(item => item.setTitle("Insert table").onClick(async () => {
-      const saved = await this.mutate(updated => {
-        updated.addTable(this.nodeIn(updated, doc, node));
-      });
-      if (!saved) return;
-      const current = node.id ? this.doc.resolve(node.id) : this.doc.nodes.find(item => item.line === node.line);
+    const leafBlock = node.paragraphEnd || node.tableEnd;
+    menu.addItem(item => item.setTitle(node.tableEnd ? "Edit table" : "Edit").setIcon("pencil")
+      .onClick(() => this.editNode(card.querySelector(".nmm-title"), node)));
+    const insertTable = async () => {
+      this.collapsed.delete(node.id ?? node.line);
+      const current = await this.mutate(updated => updated.addTable(this.nodeIn(updated, doc, node)));
       const tables = this.cards.get(current)?.querySelectorAll(".nmm-table");
       const cell = tables?.[tables.length - 1]?.querySelector(".nmm-cell");
-      cell?.focus();
+      cell?.focus({ preventScroll: true });
       cell?.dispatchEvent(new Event("notmindmap-edit"));
+    };
+    if (!node.tableEnd) menu.addItem(item => item.setTitle("Add content…").setIcon("file-plus").onClick(() => {
+      const options = new Menu();
+      options.addItem(option => option.setTitle("Add note link").setIcon("link")
+        .onClick(() => this.editNode(card.querySelector(".nmm-title"), node, true)));
+      if (!leafBlock) options.addItem(option => option.setTitle("Add table").setIcon("table").onClick(insertTable));
+      show(options);
     }));
+    menu.addSeparator();
+    menu.addItem(item => item.setTitle("Cut").setIcon("scissors").onClick(() => this.cutNodes(doc, [node])));
+    menu.addItem(item => item.setTitle("Copy").setIcon("copy").onClick(() => this.copyNodes(doc, [node])));
+    if (!leafBlock) menu.addItem(item => item.setTitle("Paste").setIcon("clipboard")
+      .setDisabled(!branchClipboard).onClick(() => this.pasteNodes(doc, node)));
+    menu.addItem(item => item.setTitle("Delete").setIcon("trash-2").onClick(() => this.deleteNodes(doc, [node])));
+    if (!node.tableEnd || !this.summaryTargets.has(node)) menu.addSeparator();
+    if (!node.tableEnd) menu.addItem(item => item.setTitle("Add child").setIcon("nmm-add-child").onClick(() => this.createChildNode(node)));
+    if (!this.summaryTargets.has(node)) {
+      menu.addItem(item => item.setTitle("Add sibling…").setIcon("nmm-add-sibling").onClick(() => {
+        const options = new Menu();
+        options.addItem(option => option.setTitle("Add sibling above").setIcon("arrow-up").onClick(() => this.addSibling(node, true)));
+        options.addItem(option => option.setTitle("Add sibling below").setIcon("arrow-down").onClick(() => this.addSibling(node, false)));
+        show(options);
+      }));
+      if (touch) menu.addItem(item => item.setTitle("Move node").setIcon("move").onClick(() => {
+        this.resetTouchMode();
+        this.moving = { node, doc };
+        this.setTouchMode("move", "Drag to place this node. Pinch to adjust the view.");
+      }));
+    }
+    menu.addSeparator();
+    menu.addItem(item => item.setTitle("Add arrow").setIcon("nmm-arrow").onClick(() => this.chooseArrowTarget(node, undefined, touch)));
     const existing = node.id && doc.summaries.find(entry => entry.source === node.id);
     if (this.summaryTargets.has(node)) {
       menu.addItem(item => item.setTitle("Edit summary members").onClick(() => this.editSummaryMembers(node)));
@@ -1838,8 +2300,8 @@ class MindMapView extends FileView {
           updated.setRelations(SUMMARIES, updated.summaries.filter(entry =>
             entry.source !== existing.source || entry.target !== existing.target));
         })));
-      } else if (this.selected.size < 2 && !node.paragraphEnd) {
-        menu.addItem(item => item.setTitle("Summarize this branch").onClick(async () => {
+      } else if (this.selected.size < 2 && !leafBlock) {
+        menu.addItem(item => item.setTitle("Summarize").setIcon("nmm-summary").onClick(async () => {
           this.collapsed.delete(node.id || node.line);
           const added = await this.mutate(updated => updated.addSummary(this.nodeIn(updated, doc, node), "Branch summary"));
           const title = this.cards.get(added)?.querySelector(".nmm-title");
@@ -1847,26 +2309,30 @@ class MindMapView extends FileView {
         }));
       }
     }
-    for (const relation of doc.arrows.filter(entry => entry.source === node.id || entry.target === node.id)) {
-      const source = doc.resolve(relation.source)?.text || relation.source;
-      const target = doc.resolve(relation.target)?.text || relation.target;
-      menu.addItem(item => item.setTitle("Remove arrow · " + source + " → " + target)
-        .onClick(() => this.removeArrow(relation)));
+    const connected = doc.arrows.filter(entry => entry.source === node.id || entry.target === node.id);
+    if (connected.length) menu.addItem(item => item.setTitle("Connected arrows…").setIcon("nmm-arrow").onClick(() => {
+      const options = new Menu();
+      for (const relation of connected) {
+        const source = doc.resolve(relation.source)?.text || relation.source;
+        const target = doc.resolve(relation.target)?.text || relation.target;
+        options.addItem(option => option.setTitle(source + " → " + target + (relation.label ? " · " + relation.label : ""))
+          .onClick(() => {
+            this.selectedArrow = relation.source + " " + relation.target;
+            this.arrowEndpoint = null;
+            this.updateArrowHighlights();
+            const box = card.getBoundingClientRect();
+            this.arrowMenu(relation, event || { clientX: box.left, clientY: box.bottom }, touch || !event);
+          }));
+      }
+      show(options);
+    }));
+    menu.addSeparator();
+    if (this.hiddenCount(node)) {
+      const folded = this.collapsed.has(node.id ?? node.line);
+      menu.addItem(item => item.setTitle(folded ? "Expand branch" : "Collapse branch").onClick(() => this.toggleFold(node)));
     }
-    if (this.selected.size < 2 || !this.selected.has(node)) {
-      menu.addSeparator();
-      menu.addItem(item => item.setTitle("Copy branch").onClick(() => this.copyNodes(doc, [node])));
-      menu.addItem(item => item.setTitle("Cut branch").onClick(() => this.deleteNodes(doc, [node], true)));
-      menu.addItem(item => item.setTitle(node.children.length ? "Delete node and descendants" : "Delete node")
-        .onClick(() => this.deleteNodes(doc, [node])));
-    }
-    if (this.selected.size < 2 && !node.paragraphEnd) menu.addItem(item => item.setTitle("Paste as child")
-      .setDisabled(!branchClipboard).onClick(() => this.pasteNodes(doc, node)));
-    if (event) this.showMapMenu(menu, event, touch);
-    else {
-      const rect = card.getBoundingClientRect();
-      menu.showAtPosition({ x: rect.right - 18, y: rect.bottom });
-    }
+    menu.addItem(item => item.setTitle("Focus branch").setIcon("scan").onClick(() => this.focusBranch(node)));
+    show(menu);
   }
 
   removeArrow(relation) {
@@ -1890,7 +2356,10 @@ class MindMapView extends FileView {
     let x, y;
     const update = () => {
       if (x === undefined) return;
-      if (!drag?.isConnected) drag = this.path("nmm-drag", "", true);
+      if (!drag?.isConnected) {
+        drag = this.path("nmm-drag", "", true);
+        if (this.draggedArrow) this.arrowOverlay.append(drag);
+      }
       const origin = this.box(card);
       const bounds = this.stage.getBoundingClientRect();
       const cursorX = (x - bounds.left) / this.zoom;
@@ -1903,8 +2372,12 @@ class MindMapView extends FileView {
     const move = event => {
       x = event.clientX;
       y = event.clientY;
-      const hit = surface.ownerDocument.elementFromPoint(x, y)?.closest(".nmm-card");
-      target = [...this.cards].find(([candidate, element]) => candidate !== node && hit === element)?.[0];
+      const next = this.arrowDropNode(x, y, node);
+      if (this.draggedArrow) {
+        this.cards.get(target)?.classList.remove("nmm-target");
+        this.cards.get(next)?.classList.add("nmm-target");
+      }
+      target = next;
       update();
     };
     const escape = event => {
@@ -1926,6 +2399,7 @@ class MindMapView extends FileView {
       surface.ownerDocument.removeEventListener("keydown", escape, true);
       surface.classList.remove("nmm-connecting");
       card.classList.remove("nmm-target");
+      this.cards.get(target)?.classList.remove("nmm-target");
       drag?.remove();
       this.arrowOrigin = null;
       this.arrowReplacement = null;
@@ -1933,6 +2407,45 @@ class MindMapView extends FileView {
       this.drawDrag = null;
       if (this.touchMode === "arrow") this.resetTouchMode();
     };
+  }
+
+  arrowDropNode(x, y, fixed) {
+    const hit = this.canvas.ownerDocument.elementFromPoint(x, y)?.closest(".nmm-card");
+    return [...this.cards].find(([node, card]) => node !== fixed && card === hit)?.[0];
+  }
+
+  dragArrowEnd(event, key, relation, endpoint) {
+    if (event.button !== 0 || this.draggedArrow) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const doc = this.doc;
+    const fixed = doc.resolve(endpoint === "source" ? relation.target : relation.source);
+    const canvas = this.canvas;
+    const owner = canvas.ownerDocument;
+    const id = event.pointerId;
+    this.chooseArrowTarget(fixed, { endpoint, relation });
+    const cancel = this.cancelDrag;
+    this.draggedArrow = key;
+    const end = next => {
+      if (next.pointerId !== id || (next.type === "lostpointercapture" && next.target !== canvas)) return;
+      const picked = next.type === "pointerup" && this.arrowDropNode(next.clientX, next.clientY, fixed);
+      if (picked) void this.finishArrow(doc, fixed, picked);
+      else this.cancelDrag?.();
+    };
+    this.cancelDrag = () => {
+      owner.removeEventListener("pointerup", end, true);
+      owner.removeEventListener("pointercancel", end, true);
+      canvas.removeEventListener("lostpointercapture", end);
+      if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+      this.draggedArrow = null;
+      cancel();
+      this.updateArrowHighlights();
+    };
+    owner.addEventListener("pointerup", end, true);
+    owner.addEventListener("pointercancel", end, true);
+    canvas.addEventListener("lostpointercapture", end);
+    if (event.isTrusted) canvas.setPointerCapture(id);
+    this.updateArrowHighlights();
   }
 
   finishArrow(doc, fixed, picked) {
@@ -2017,7 +2530,8 @@ class MindMapView extends FileView {
   renderTable(card, node, table) {
     const doc = this.doc;
     const wrapper = card.createDiv("nmm-table-wrap");
-    const grid = wrapper.createEl("table", { cls: "nmm-table" });
+    const scroll = wrapper.createDiv("nmm-table-scroll");
+    const grid = scroll.createEl("table", { cls: "nmm-table" });
     const headers = grid.createEl("thead");
     const body = grid.createEl("tbody");
     const selected = { row: 0, col: 0 };
@@ -2378,19 +2892,20 @@ class MindMapView extends FileView {
       endpoint.classList.remove("nmm-arrow-source", "nmm-arrow-target");
     }
     const focused = this.svg.querySelector(".nmm-arrow-hit:focus")?.dataset.arrow;
-    for (const [key, { line, topLine, label, relation, source, target }] of this.arrowPaths) {
+    for (const [key, { line, topLine, label, relation, source, target, handles }] of this.arrowPaths) {
       const raised = key === this.selectedArrow || (this.arrowEndpoint &&
         (this.arrowEndpoint === relation.source || this.arrowEndpoint === relation.target));
       const onTop = raised || this.arrowMode === "top" || key === this.hoveredArrow;
       const active = raised || key === this.hoveredArrow || key === focused;
-      line.style.visibility = onTop ? "hidden" : "";
-      topLine.style.visibility = onTop ? "" : "hidden";
-      if (label) label.hidden = !onTop;
+      const dragging = key === this.draggedArrow;
+      line.style.visibility = onTop || dragging ? "hidden" : "";
+      topLine.style.visibility = onTop && !dragging ? "" : "hidden";
+      if (label) label.hidden = !onTop || dragging;
+      for (const handle of handles) {
+        handle.style.visibility = key === this.selectedArrow && !this.draggedArrow ? "visible" : "hidden";
+      }
       line.classList.toggle("nmm-arrow-active", active);
       topLine.classList.toggle("nmm-arrow-active", active);
-      const marker = "url(#" + this.markerId + (active ? "-active" : "") + ")";
-      line.setAttribute("marker-end", marker);
-      topLine.setAttribute("marker-end", marker);
       if (active) {
         source.classList.add("nmm-arrow-source");
         target.classList.add("nmm-arrow-target");
@@ -2404,14 +2919,190 @@ class MindMapView extends FileView {
     this.hoveredArrow = null;
   }
 
+  resizeBoundary(event, index, component, bounds, side) {
+    if (event.button !== 0 || this.boundaryDraft || this.arrowOrigin) return;
+    event.stopPropagation();
+    event.preventDefault();
+    this.cancelBoundaryResize?.();
+    this.stopCameraPan();
+    this.cancelCanvasGesture?.();
+    const doc = this.doc;
+    const boundary = doc.boundaries[index];
+    const original = new Set(boundary.members.map(id => doc.resolve(id)).filter(Boolean));
+    const frameMembers = new Set(component);
+    const canvas = this.canvas;
+    const preview = this.stage.createDiv("nmm-boundary-resize-preview");
+    const horizontal = side === "left" || side === "right";
+    const start = horizontal ? event.clientX : event.clientY;
+    const opposite = { left: "right", right: "left", top: "bottom", bottom: "top" }[side];
+    const lowEdge = side === "left" || side === "top";
+    let moved = false;
+    let members = original;
+    const move = next => {
+      if (next.pointerId !== event.pointerId) return;
+      const delta = (horizontal ? next.clientX : next.clientY) - start;
+      if (!moved && Math.abs(delta) < 3) return;
+      moved = true;
+      const limits = { ...bounds };
+      const edge = bounds[side] + delta / this.zoom;
+      limits[side] = lowEdge ? Math.min(edge, bounds[opposite] - 4) : Math.max(edge, bounds[opposite] + 4);
+      Object.assign(preview.style, { left: limits.left + "px", top: limits.top + "px",
+        width: limits.right - limits.left + "px", height: limits.bottom - limits.top + "px" });
+      members = new Set([...original].filter(node => !frameMembers.has(node) || !this.cards.has(node)));
+      for (const [node, card] of this.cards) {
+        const box = this.box(card);
+        const inside = (range, x, y) => x >= range.left && x <= range.right && y >= range.top && y <= range.bottom;
+        if (inside(limits, box.x, box.y) && (frameMembers.has(node) || !inside(bounds, box.x, box.y))) members.add(node);
+        card.classList.toggle("nmm-boundary-resize-member", members.has(node));
+      }
+      preview.classList.toggle("nmm-boundary-empty", !members.size);
+      canvas.classList.add("nmm-resizing-boundary");
+    };
+    const cancel = next => {
+      if (next && next.pointerId !== event.pointerId) return;
+      canvas.removeEventListener("pointermove", move);
+      canvas.removeEventListener("pointerup", finish);
+      canvas.removeEventListener("pointercancel", cancel);
+      canvas.removeEventListener("lostpointercapture", cancel);
+      this.cancelBoundaryResize = null;
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      preview.remove();
+      canvas.classList.remove("nmm-resizing-boundary");
+      for (const card of this.cards.values()) card.classList.remove("nmm-boundary-resize-member");
+    };
+    const finish = next => {
+      if (next.pointerId !== event.pointerId) return;
+      move(next);
+      cancel();
+      if (moved && members.size && doc === this.doc &&
+          (members.size !== original.size || [...members].some(node => !original.has(node)))) {
+        void this.saveBoundary(doc, index, boundary.label, members);
+      }
+    };
+    canvas.setPointerCapture(event.pointerId);
+    canvas.addEventListener("pointermove", move);
+    canvas.addEventListener("pointerup", finish);
+    canvas.addEventListener("pointercancel", cancel);
+    canvas.addEventListener("lostpointercapture", cancel);
+    this.cancelBoundaryResize = cancel;
+  }
+
+  drawBoundaries() {
+    const focused = this.boundaryLabels.ownerDocument.activeElement?.dataset.boundaryLabel;
+    this.boundaryBorders.replaceChildren();
+    this.boundaryLabels.empty();
+    if (!this.doc?.boundaries.length) return;
+    const draft = this.boundaryDraft;
+    const boxes = new Map([...this.cards].map(([node, card]) => [node, this.box(card)]));
+    this.doc.boundaries.forEach((boundary, index) => {
+      const editing = draft?.index === index;
+      const members = editing ? draft.members : boundary.members.map(id => this.doc.resolve(id)).filter(Boolean);
+      const active = index === this.activeBoundary || editing;
+      boundaryComponents(members).forEach((component, part) => {
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+        for (const node of component) {
+          const box = boxes.get(node);
+          if (!box) continue;
+          left = Math.min(left, box.left);
+          top = Math.min(top, box.top);
+          right = Math.max(right, box.right);
+          bottom = Math.max(bottom, box.bottom);
+        }
+        if (!Number.isFinite(left)) return;
+        const bounds = { left: left - 12, top: top - 7, right: right + 12, bottom: bottom + 7 };
+        const partEl = this.boundaryBorders.ownerDocument.createElementNS(SVG, "g");
+        partEl.classList.add("nmm-boundary-part");
+        partEl.classList.toggle("nmm-boundary-active", active);
+        const rect = this.boundaryBorders.ownerDocument.createElementNS(SVG, "rect");
+        for (const [key, value] of Object.entries({
+          x: bounds.left, y: bounds.top, width: bounds.right - bounds.left, height: bounds.bottom - bounds.top, rx: 12,
+        })) rect.setAttribute(key, value);
+        rect.classList.add("nmm-boundary-frame");
+        partEl.append(rect);
+        this.boundaryBorders.append(partEl);
+
+        const label = boundary.label && this.boundaryLabels.createEl("button", {
+          cls: "nmm-boundary-label", text: boundary.label,
+          attr: { type: "button", "aria-pressed": String(active), title: boundary.label },
+        });
+        if (label) {
+          label.classList.toggle("nmm-boundary-active", active);
+          label.style.left = left + "px";
+          label.style.top = bounds.top + "px";
+          label.style.maxWidth = Math.max(100, right - left) + "px";
+          label.dataset.boundaryLabel = index + "-" + part;
+          label.disabled = Boolean(draft);
+        }
+        if (draft) return;
+        const hit = rect.cloneNode(false);
+        hit.classList.replace("nmm-boundary-frame", "nmm-boundary-hit");
+        partEl.append(hit);
+        for (const control of label ? [partEl, label] : [partEl]) {
+          control.dataset.boundary = String(index);
+          if (control === partEl) {
+            control.setAttribute("tabindex", "0");
+            control.setAttribute("role", "button");
+            control.setAttribute("aria-label", boundary.label || "Boundary");
+            control.dataset.boundaryLabel = index + "-" + part + "-frame";
+          }
+          control.addEventListener("contextmenu", event => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!this.panDragged) this.boundaryMenu(index, event);
+          });
+          control.addEventListener("click", () => {
+            this.selectBoundary(index);
+            control.focus({ preventScroll: true });
+          });
+          control.addEventListener("keydown", event => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              this.selectBoundary(index);
+            } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+              event.preventDefault();
+              const box = control.getBoundingClientRect();
+              this.boundaryMenu(index, { clientX: box.left, clientY: box.top }, true);
+            }
+          });
+          if (focused === control.dataset.boundaryLabel) control.focus({ preventScroll: true });
+        }
+        const edit = this.toolbarIcon(this.boundaryLabels, "pencil", "Edit boundary label", () =>
+          this.editBoundaryLabel(this.doc, index));
+        edit.classList.add("nmm-boundary-control", "nmm-boundary-edit");
+        edit.dataset.boundary = String(index);
+        edit.hidden = !active;
+        edit.style.left = (label ? left + label.offsetWidth + 4 : left) + "px";
+        edit.style.top = bounds.top + "px";
+        for (const [side, x, y] of [
+          ["left", bounds.left, (top + bottom) / 2], ["right", bounds.right, (top + bottom) / 2],
+          ["top", (left + right) / 2, bounds.top], ["bottom", (left + right) / 2, bounds.bottom],
+        ]) {
+          const handle = this.boundaryLabels.createEl("button", {
+            cls: "nmm-boundary-control nmm-boundary-handle",
+            attr: { type: "button", title: "Adjust " + side + " edge", "aria-label": "Adjust " + side + " edge", tabindex: "-1" },
+          });
+          handle.classList.add(side === "left" || side === "right" ? "nmm-boundary-handle-x" : "nmm-boundary-handle-y");
+          handle.dataset.boundary = String(index);
+          handle.dataset.side = side;
+          handle.hidden = !active;
+          handle.style.left = x + "px";
+          handle.style.top = y + "px";
+          handle.addEventListener("pointerdown", event => this.resizeBoundary(event, index, component, bounds, side));
+        }
+      });
+    });
+  }
+
   draw() {
     this.applyCamera();
+    this.drawBoundaries();
     const focusedArrow = this.svg.querySelector(".nmm-arrow-hit:focus")?.dataset.arrow;
     this.clearArrowHover();
     this.arrowPaths.clear();
     this.branchEdges = new Map();
     this.svg.replaceChildren();
     this.arrowOverlay.replaceChildren();
+    this.arrowHandles.replaceChildren();
     this.arrowLabels.empty();
     const defs = document.createElementNS(SVG, "defs");
     const marker = document.createElementNS(SVG, "marker");
@@ -2424,10 +3115,6 @@ class MindMapView extends FileView {
     tip.classList.add("nmm-tip");
     marker.append(tip);
     defs.append(marker);
-    const activeMarker = marker.cloneNode(true);
-    activeMarker.id = this.markerId + "-active";
-    activeMarker.firstElementChild.classList.add("nmm-tip-active");
-    defs.append(activeMarker);
     this.svg.append(defs);
     for (const [node, card] of this.cards) {
       const parent = this.cards.get(node.parent);
@@ -2436,7 +3123,13 @@ class MindMapView extends FileView {
       this.branchEdges.set(node, this.path("nmm-branch-edge", curve(a.right, a.y, b.left, b.y)));
     }
     for (const { members, fallback, summaryCard } of this.groups) {
-      const cards = (members || []).map(node => this.cards.get(node)).filter(Boolean);
+      const cards = [...new Set((members || []).map(node => {
+        if (this.cards.has(node)) return this.cards.get(node);
+        for (let parent = node.parent; parent; parent = parent.parent) {
+          const card = this.cards.get(parent);
+          if (card) return card.querySelector(":scope > .nmm-node-actions > .nmm-fold");
+        }
+      }).filter(Boolean))];
       const visible = cards.length ? cards : fallback ? [fallback] : [];
       if (!visible.length) continue;
       const boxes = visible.map(card => this.box(card));
@@ -2482,7 +3175,20 @@ class MindMapView extends FileView {
           this.arrowMenu(relation, event);
         });
       }
-      this.arrowPaths.set(key, { line, topLine, label, relation, hit, source, target });
+      const handles = ["source", "target"].map(endpoint => {
+        const point = line.getPointAtLength(endpoint === "source" ? 0 : line.getTotalLength());
+        const handle = document.createElementNS(SVG, "circle");
+        handle.classList.add("nmm-arrow-handle");
+        handle.dataset.endpoint = endpoint;
+        handle.setAttribute("r", this.touchUI ? 10 : 5);
+        handle.setAttribute("cx", point.x);
+        handle.setAttribute("cy", point.y);
+        handle.setAttribute("aria-label", endpoint === "source" ? "Drag arrow start" : "Drag arrow end");
+        handle.addEventListener("pointerdown", event => this.dragArrowEnd(event, key, relation, endpoint));
+        this.arrowHandles.append(handle);
+        return handle;
+      });
+      this.arrowPaths.set(key, { line, topLine, label, relation, hit, source, target, handles });
       hit.dataset.arrow = key;
       hit.setAttribute("tabindex", "0");
       hit.setAttribute("aria-label", "Arrow " + relation.source + " to " + relation.target);
@@ -2550,6 +3256,45 @@ function isImagePaste(event) {
   return [...(event.clipboardData?.files || [])].some(file => file.type.startsWith("image/"));
 }
 
+function mixColor(from, to, amount) {
+  return [0, 1, 2].map(index => from[index] + (to[index] - from[index]) * amount);
+}
+
+function luminance(color) {
+  const linear = channel => {
+    const value = channel / 255;
+    return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+  };
+  return .2126 * linear(color[0]) + .7152 * linear(color[1]) + .0722 * linear(color[2]);
+}
+
+function contrastingColor(color, backgrounds, minimum = 3) {
+  const contrast = candidate => {
+    const value = luminance(candidate);
+    return Math.min(...backgrounds.map(background =>
+      (Math.max(value, background) + .05) / (Math.min(value, background) + .05)));
+  };
+  if (contrast(color) >= minimum) return color;
+  let closest;
+  let amount = Infinity;
+  const endpoints = [[0, 0, 0], [255, 255, 255]];
+  for (const endpoint of endpoints) {
+    const target = Math.min(minimum + .04, contrast(endpoint));
+    if (target < minimum) continue;
+    let low = 0, high = 1;
+    for (let step = 0; step < 12; step++) {
+      const middle = (low + high) / 2;
+      if (contrast(mixColor(color, endpoint, middle)) >= target) high = middle;
+      else low = middle;
+    }
+    if (high < amount) {
+      amount = high;
+      closest = mixColor(color, endpoint, high);
+    }
+  }
+  return closest ?? (contrast(endpoints[0]) >= contrast(endpoints[1]) ? endpoints[0] : endpoints[1]);
+}
+
 function docCheckDraft(doc, node, draft) {
   const check = new Document(doc.source, parseYaml);
   check.rename(check.nodes.find(item => item.line === node.line), draft);
@@ -2590,54 +3335,172 @@ function route(a, b) {
   return "M " + a.x + " " + y1 + " C " + a.x + " " + middle + " " + b.x + " " + middle + " " + b.x + " " + y2;
 }
 
-class ReferenceView extends ItemView {
-  getViewType() { return REFERENCE_VIEW; }
-  getDisplayText() { return "Mind map reference"; }
-  getIcon() { return "file-text"; }
+class ReferencePreview extends Component {
+  constructor(app, panel) {
+    super();
+    this.app = app;
+    this.panel = panel;
+    this.headerSize = 30;
+  }
 
   async showReference(file, subpath) {
-    if (this.renderer) this.removeChild(this.renderer);
-    const renderer = this.renderer = this.addChild(new Component());
-    const panel = this.contentEl;
+    const request = this.request = {};
+    this.clearRenderer();
+    const panel = this.panel;
     panel.empty();
-    panel.addClass("nmm-reference");
+    panel.hidden = false;
+    const widthHandle = panel.createDiv("nmm-reference-width-handle");
+    this.bindSplit(widthHandle, {
+      label: "Preview width", vertical: true, min: 30, max: 70,
+      value: this.width ?? 46, measure: () => panel.parentElement.clientWidth,
+      update: size => {
+        this.width = size;
+        panel.style.setProperty("--nmm-reference-width", size + "%");
+      },
+    });
     const header = panel.createDiv("nmm-reference-header");
-    header.createEl("strong", { text: file.basename });
-    const open = header.createEl("button", { text: "Open note", attr: { type: "button" } });
+    const bar = header.createDiv("nmm-reference-bar");
+    bar.createDiv({ cls: "nmm-reference-label", text: "Reference preview" });
+    const close = bar.createEl("button", { attr: {
+      type: "button", title: "Close preview", "aria-label": "Close preview",
+    } });
+    setIcon(close, "x");
+    close.addEventListener("click", () => this.close());
+    const outline = header.createDiv("nmm-reference-outline");
+    const title = outline.createDiv("nmm-reference-title");
+    title.createEl("strong", { text: file.basename });
+    const open = title.createEl("button", { text: "Open note", attr: { type: "button" } });
+    let currentSubpath = subpath;
     open.addEventListener("click", () => {
-      void this.app.workspace.openLinkText(file.path + (subpath || ""), file.path, true);
+      void this.app.workspace.openLinkText(file.path + (currentSubpath || ""), file.path, true);
+    });
+    const divider = panel.createDiv("nmm-reference-divider");
+    this.bindSplit(divider, {
+      label: "Preview split", min: 15, max: 85, value: this.headerSize,
+      measure: () => panel.clientHeight - divider.offsetHeight,
+      update: size => {
+        this.headerSize = size;
+        panel.style.setProperty("--nmm-reference-rows", "minmax(0, " + size + "fr) 18px minmax(0, " + (100 - size) + "fr)");
+      },
     });
     const content = panel.createDiv("markdown-rendered nmm-reference-body");
     const source = await this.app.vault.cachedRead(file);
-    if (this.renderer !== renderer) return;
+    if (this.request !== request) return;
     const cache = this.app.metadataCache.getFileCache(file);
     const range = subpath && cache ? resolveSubpath(cache, subpath) : null;
-    if (subpath && !range) content.createEl("p", { text: "Section or block not found. Showing the full note." });
-    const end = range?.type === "heading" ? range.next?.position.start.offset : range?.end?.offset;
-    const excerpt = range ? source.slice(range.start.offset, end) : source.slice(cache?.frontmatterPosition?.end.offset || 0);
-    await MarkdownRenderer.render(this.app, excerpt, content, file.path, renderer);
-    panel.scrollTop = 0;
+    const headings = cache?.headings || [];
+    const entries = [];
+    const render = async (start, end, active, missing = false) => {
+      for (const [index, button] of entries.entries()) {
+        if (index === active) button.setAttribute("aria-current", "location");
+        else button.removeAttribute("aria-current");
+      }
+      this.clearRenderer();
+      const renderer = this.renderer = this.addChild(new Component());
+      content.empty();
+      const body = content.createDiv();
+      if (missing) body.createEl("p", { text: "Section or block not found. Showing the full note." });
+      await MarkdownRenderer.render(this.app, source.slice(start, end), body, file.path, renderer);
+      if (this.renderer === renderer) content.scrollTop = 0;
+    };
+    if (headings.length) {
+      const toc = outline.createEl("nav", { cls: "nmm-reference-toc", attr: { "aria-label": "Referenced note contents" } });
+      const firstLevel = Math.min(...headings.map(heading => heading.level));
+      for (const [index, heading] of headings.entries()) {
+        const button = toc.createEl("button", {
+          text: heading.heading, attr: { type: "button", title: heading.heading },
+        });
+        button.style.setProperty("--nmm-toc-depth", heading.level - firstLevel);
+        entries.push(button);
+        button.addEventListener("click", () => {
+          currentSubpath = "#" + heading.heading;
+          const next = headings.find((item, position) => position > index && item.level <= heading.level);
+          void render(heading.position.start.offset, next?.position.start.offset, index)
+            .catch(error => new Notice("NotMindmap · " + (error?.message || String(error))));
+        });
+      }
+    }
     content.addEventListener("click", event => {
       const link = event.target.closest("a.internal-link");
       if (!link) return;
       event.preventDefault();
       void this.app.workspace.openLinkText(link.dataset.href || link.getAttribute("href"), file.path, true);
     });
+    const end = range?.type === "heading" ? range.next?.position.start.offset : range?.end?.offset;
+    const active = headings.findLastIndex(heading => heading.position.start.offset <= range?.start.offset);
+    await render(range?.start.offset ?? cache?.frontmatterPosition?.end.offset ?? 0, end, active, Boolean(subpath && !range));
   }
 
-  async onClose() {
+  clearRenderer() {
     if (this.renderer) this.removeChild(this.renderer);
     this.renderer = null;
+  }
+
+  bindSplit(handle, { label, vertical = false, min, max, value, measure, update }) {
+    const direction = vertical && getComputedStyle(this.panel).direction !== "rtl" ? -1 : 1;
+    const coordinate = event => vertical ? event.clientX : event.clientY;
+    handle.setAttribute("role", "separator");
+    handle.tabIndex = 0;
+    handle.title = "Drag to resize";
+    handle.setAttribute("aria-label", label);
+    handle.setAttribute("aria-orientation", vertical ? "vertical" : "horizontal");
+    handle.setAttribute("aria-valuemin", String(min));
+    handle.setAttribute("aria-valuemax", String(max));
+    const resize = percent => {
+      value = Math.max(min, Math.min(max, percent));
+      handle.setAttribute("aria-valuenow", String(Math.round(value)));
+      update(value);
+    };
+    resize(value);
+    let drag;
+    handle.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || drag) return;
+      event.preventDefault();
+      const span = measure();
+      if (span <= 0) return;
+      const start = vertical ? this.panel.offsetWidth * 100 / span : value;
+      drag = { id: event.pointerId, position: coordinate(event), value: start, span };
+      handle.setPointerCapture(event.pointerId);
+      handle.classList.add("nmm-reference-resizing");
+    });
+    handle.addEventListener("pointermove", event => {
+      if (drag?.id !== event.pointerId) return;
+      resize(drag.value + direction * (coordinate(event) - drag.position) * 100 / drag.span);
+    });
+    handle.addEventListener("lostpointercapture", () => {
+      drag = null;
+      handle.classList.remove("nmm-reference-resizing");
+    });
+    handle.addEventListener("keydown", event => {
+      const decrease = vertical ? "ArrowLeft" : "ArrowUp";
+      const increase = vertical ? "ArrowRight" : "ArrowDown";
+      if (event.key !== decrease && event.key !== increase) return;
+      event.preventDefault();
+      resize(value + direction * (event.key === decrease ? -5 : 5));
+    });
+  }
+
+  close() {
+    if (this.panel.hidden) return;
+    this.request = null;
+    this.clearRenderer();
+    this.panel.hidden = true;
+    this.panel.empty();
   }
 }
 
 module.exports = class NotMindmap extends Plugin {
   onload() {
+    addIcon("nmm-boundary", '<g transform="scale(4)" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="4" stroke-dasharray="4 3"/></g>');
+    addIcon("nmm-summary", '<g transform="scale(4)" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3h3c2 0 3 1 3 3v2c0 2 1 4 4 4-3 0-4 2-4 4v2c0 2-1 3-3 3H7"/></g>');
+    addIcon("nmm-arrow", '<g transform="scale(4)" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21 20 4" stroke-dasharray="3 3"/><path d="M13 4h7v7"/></g>');
+    addIcon("nmm-add-child", '<g transform="scale(4)" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="9" width="5" height="6" rx="1"/><rect x="17.5" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-3-3 3 3-3 3"/></g>');
+    addIcon("nmm-add-sibling", '<g transform="rotate(90 50 50) scale(4)" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="9" width="5" height="6" rx="1"/><rect x="17.5" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-3-3 3 3-3 3"/></g>');
     this.registerView(VIEW, leaf => new MindMapView(leaf));
-    this.registerView(REFERENCE_VIEW, leaf => new ReferenceView(leaf));
+    this.app.workspace.onLayoutReady(() => this.app.workspace.detachLeavesOfType(REFERENCE_VIEW));
     this.addCommand({
       id: "open-mind-map",
-      name: "Open as mind map",
+      name: "Enter mind map mode",
       checkCallback: checking => {
         const file = this.app.workspace.getActiveFile();
         if (file?.extension !== "md") return false;
@@ -2647,7 +3510,7 @@ module.exports = class NotMindmap extends Plugin {
     });
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (file.extension === "md") {
-        menu.addItem(item => item.setTitle("NotMindmap · Open as mind map").setIcon("git-fork").onClick(() => this.open(file)));
+        menu.addItem(item => item.setTitle("NotMindmap · Enter mind map mode").setIcon("git-fork").onClick(() => this.open(file)));
       }
     }));
   }

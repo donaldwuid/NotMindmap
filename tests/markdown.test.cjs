@@ -2,8 +2,32 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { Document } = require("../markdown");
+const { Document, boundaryComponents } = require("../markdown");
 const plain = source => new Document(source, JSON.parse);
+
+test("turn prose into a list item only when adding its first child", () => {
+  const source = "# Root\r\n\r\nFirst **line**.\r\nSecond line. ^body\r\n\r\n- Sibling\r\n";
+  const doc = plain(source);
+  assert.equal(doc.result(), source);
+  const line = doc.addChild(doc.resolve("body"), "Child");
+  const saved = plain(doc.result());
+  assert.equal(doc.result(), "# Root\r\n\r\n- First **line**. ^body\r\n  Second line.\r\n  - Child\r\n\r\n- Sibling\r\n");
+  assert.equal(saved.editorText(saved.resolve("body")), "First **line**.\nSecond line.");
+  assert.equal(saved.resolve("body").children[0].line, line);
+  assert.deepEqual(saved.roots[0].children.map(node => node.text), ["First **line**.", "Sibling"]);
+  const eof = plain("Plain text");
+  eof.addChild(eof.roots[0], "Child");
+  assert.equal(eof.result(), "- Plain text\n  - Child");
+});
+
+test("merge selected siblings and split descendants under unrelated parents", () => {
+  const doc = plain("# Root\n\n- Left\n  - Child\n- Right\n  - Another child\n- Third\n");
+  const [root, left, child, right, other, third] = doc.nodes;
+  assert.deepEqual(boundaryComponents([third, right, left]), [[left, right, third]]);
+  assert.deepEqual(boundaryComponents([other, child, right, left]), [[left, child, right, other]]);
+  assert.deepEqual(boundaryComponents([root, child, other]), [[root], [child], [other]]);
+  assert.deepEqual(boundaryComponents(doc.nodes), [doc.nodes]);
+});
 
 test("preserve existing block IDs and use nmm for new references", () => {
   const doc = plain("# Root\n\n- Existing ^custom-block\n- New\n");
@@ -30,6 +54,51 @@ test("show ordinary paragraphs in source order and move them between list items"
   edited.rename(edited.resolve("body"), "Revised.\nStill prose.");
   const revised = plain(edited.result());
   assert.equal(revised.editorText(revised.resolve("body")), "Revised.\nStill prose.");
+});
+
+test("show standalone tables after prose and keep list tables inside their item", () => {
+  const source = "# Title\r\n\r\nBody.\r\n\r\n| Name |\r\n| --- |\r\n| Alpha |\r\n\r\n- Item\r\n\r\n  | Nested |\r\n  | --- |\r\n  | Beta |\r\n";
+  const doc = plain(source);
+  const [heading] = doc.roots;
+  assert.deepEqual(heading.children.map(node => node.text), ["Body.", "Table", "Item"]);
+  const [body, table, item] = heading.children;
+  assert.equal(body.tables.length, 0);
+  assert.equal(heading.tables.length, 0);
+  assert.deepEqual(table.tables[0].rows, [["Name"], ["Alpha"]]);
+  assert.deepEqual(item.tables[0].rows, [["Nested"], ["Beta"]]);
+  assert.equal(doc.result(), source);
+  assert.equal(doc.hasUnrepresentedContent(heading), false);
+});
+
+test("move and copy standalone table nodes without losing their rows or anchors", () => {
+  const source = "# Section\n\nBody.\n\n| Name |\n| --- |\n| Alpha |\n\n- Target ^target\n";
+  const doc = plain(source);
+  const [heading] = doc.roots;
+  const [, table, target] = heading.children;
+  const line = doc.move(table, target);
+  const moved = plain(doc.result());
+  const nested = moved.nodes.find(node => node.line === line);
+  assert.equal(nested.parent, moved.resolve("target"));
+  assert.deepEqual(nested.tables[0].rows, table.tables[0].rows);
+  assert.match(nested.id, /^nmm-/);
+  assert.equal(moved.hasUnrepresentedContent(moved.roots[0]), false);
+
+  const clipboard = moved.copyBranches(moved.deletionPlan([nested]));
+  const destination = moved.pasteBranches(moved.roots[0], clipboard);
+  const pasted = plain(moved.result());
+  const copy = pasted.nodes.find(node => node.line === destination);
+  assert.equal(copy.parent, pasted.roots[0]);
+  assert.notEqual(copy.id, nested.id);
+  assert.deepEqual(copy.tables[0].rows, table.tables[0].rows);
+
+  const original = plain(source);
+  const originalHeading = original.roots[0];
+  const exported = original.copyBranches(original.deletionPlan([originalHeading]));
+  original.pasteBranches(original.resolve("target"), exported);
+  const reloaded = plain(original.result());
+  const [branch] = reloaded.resolve("target").children;
+  assert.deepEqual(branch.children.map(node => node.text), ["Body.", "Table", "Target"]);
+  assert.deepEqual(branch.children[1].tables[0].rows, table.tables[0].rows);
 });
 
 test("keep a paragraph distinct when adding list nodes, moving it into a list, or copying it", () => {
@@ -98,7 +167,7 @@ test("parse and edit Setext headings without splitting their underlines", () => 
   const updated = plain(doc.result());
   assert.equal(updated.nodes[1].text, "Renamed");
   assert.equal(updated.lines[updated.nodes[1].line + 1], "-------");
-  assert.equal(updated.nodes[1].tables.length, 1);
+  assert.equal(updated.nodes[1].children.at(-1).tables.length, 1);
 
   const bare = plain("Overview\n========\n\nDetails\n-------\n");
   bare.rename(bare.nodes[1], "Details\nNew paragraph.");
@@ -134,8 +203,8 @@ test("move a list branch to either side of a heading and preserve its Markdown c
       placement === "before" ? ["md", "move", "map"] : ["md", "map", "move"]);
     assert.equal(moved.line, line);
     assert.equal(moved.level, 2);
-    assert.deepEqual(moved.children.map(node => node.text), ["Detail.", "Nested"]);
-    assert.equal(moved.tables.length, 1);
+    assert.deepEqual(moved.children.map(node => node.text), ["Detail.", "Table", "Nested"]);
+    assert.equal(moved.children[1].tables.length, 1);
     assert.equal(updated.resolve("nested").parent, moved);
     assert.equal(updated.resolve("map").children[0].text, "Keep here");
     assert.ok(result.includes("## Move ^move\r\n\r\nDetail.\r\n\r\n| A |\r\n| --- |\r\n| A1 |\r\n\r\n- Nested ^nested"));
