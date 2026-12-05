@@ -16,7 +16,9 @@ const FOCUS_KEYS = {
   arrowdown: "next", s: "next",
   arrowright: "child", d: "child",
 };
-const FOCUS_SPEED = .65; // CSS pixels per millisecond at the current zoom.
+const FOCUS_SPEED = .65 * 4 / 3; // Average CSS pixels per millisecond at the current zoom.
+const FOCUS_EASING = "cubic-bezier(.333333, .15, .666667, .85)";
+const FOCUS_AMBIENT = .64;
 const NEW_NODE_TEXT = "New node";
 const ARROW_MODES = {
   bottom: "Arrows below nodes",
@@ -1726,7 +1728,7 @@ class MindMapView extends FileView {
       const distance = Math.hypot(target.x - this.pan.x, target.y - this.pan.y);
       const travel = distance / FOCUS_SPEED;
       const cameraDuration = this.nodeFocus ? (duration ? Math.max(duration, travel) : Math.min(travel, 480)) : 200;
-      this.panCameraTo(target, cameraDuration, this.nodeFocus && duration ? "linear" : undefined);
+      this.panCameraTo(target, cameraDuration, this.nodeFocus ? FOCUS_EASING : undefined);
     }
     else {
       this.pan = target;
@@ -3856,7 +3858,7 @@ class NodeFocusLight {
 
   enter(card) {
     this.clear();
-    this.fade(1, 0);
+    this.fade(1, FOCUS_AMBIENT);
     this.setCard(card);
   }
 
@@ -3915,9 +3917,11 @@ class NodeFocusLight {
     if (this.flight) {
       const { from, start, duration } = this.flight;
       const progress = Math.min(1, (now - start) / duration);
+      // This curve matches FOCUS_EASING so the beam and camera ease together.
+      const eased = progress + .55 * progress * (1 - progress) * (2 * progress - 1);
       const stage = this.stage.getBoundingClientRect();
       const origin = { ...from, x: from.x + stage.x - from.stageX, y: from.y + stage.y - from.stageY };
-      for (const key of Object.keys(target)) target[key] = origin[key] + (target[key] - origin[key]) * progress;
+      for (const key of Object.keys(target)) target[key] = origin[key] + (target[key] - origin[key]) * eased;
       if (progress === 1) this.flight = null;
     }
     if (this.fading) {
@@ -3952,7 +3956,7 @@ class NodeFocusLight {
     context.fillStyle = gray(0);
     context.fillRect(0, 0, surface.width, surface.height);
     context.globalCompositeOperation = "lighten";
-    const spread = Math.max(28, Math.min(76, Math.min(surface.width, surface.height) * .13));
+    const spread = Math.max(48, Math.min(128, Math.min(surface.width, surface.height) * .22));
     const spotlight = (box, reach) => {
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
       const rx = Math.max(1, (box.width / 2 + 2) * Math.SQRT2);
@@ -3964,9 +3968,9 @@ class NodeFocusLight {
       context.scale(outerX, outerY);
       const beam = context.createRadialGradient(0, 0, inner, 0, 0, 1);
       beam.addColorStop(0, gray(1));
-      beam.addColorStop(.24, gray(.87));
-      beam.addColorStop(.55, gray(.28));
-      beam.addColorStop(.83, gray(.04));
+      beam.addColorStop(.2, gray(.91));
+      beam.addColorStop(.5, gray(.5));
+      beam.addColorStop(.8, gray(.09));
       beam.addColorStop(1, gray(0));
       context.fillStyle = beam;
       context.fillRect(-1, -1, 2, 2);

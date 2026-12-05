@@ -208,8 +208,8 @@
       await until(() => !lighting.fading && !view.cameraPan, "The light did not settle");
       const beam = lighting.bounds;
       check(sample(beam.x + beam.width / 2, beam.y + beam.height / 2).join(",") === "255,255,255,255" &&
-        sample(view.surface.clientWidth - 2, view.surface.clientHeight - 2).join(",") === "0,0,0,255",
-        "The beam should be white on the active card and fully black away from the lights");
+        sample(view.surface.clientWidth - 2, view.surface.clientHeight - 2).join(",") === "163,163,163,255",
+        "The beam should be white on the active card and leave opaque ambient light outside it");
       check(card(view, "branch") === branchCard && !branchCard.inert && card(view, "other").inert &&
         getComputedStyle(view.surface).maskImage === "none" && getComputedStyle(view.canvas).backgroundImage === background &&
         getComputedStyle(branchCard).backgroundImage === fill && branchCard.className === normalCardClass &&
@@ -332,7 +332,7 @@
         const distance = Math.hypot(peer.x - surface.x + peer.width / 2 - start.x - start.width / 2,
           peer.y - surface.y + peer.height / 2 - start.y - start.height / 2);
         view.visitFocusNode(view.doc.resolve("b1"));
-        check(Math.abs(distance / view.focusLight.flight.duration - .65) < .02,
+        check(Math.abs(distance / view.focusLight.flight.duration - (.65 * 4 / 3)) < .02,
           "The spotlight's duration was not proportional to travel distance");
       }
       view.exitFocus();
