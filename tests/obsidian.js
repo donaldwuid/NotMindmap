@@ -186,9 +186,9 @@
       check(up.top < down.top && Math.abs(up.x - down.x) < 1 &&
         Math.abs(left.y - down.y) < 1 && Math.abs(right.y - down.y) < 1 && left.x < down.x && down.x < right.x,
         "Desktop direction buttons did not match the keyboard layout");
-      const maskViewport = view.canvas.querySelector(".nmm-focus-defs").getBoundingClientRect();
-      check(maskViewport.width >= view.canvas.clientWidth && maskViewport.height >= view.canvas.clientHeight,
-        "The mask definitions have no viewport to resolve their bounds");
+      const maskStyle = getComputedStyle(view.surface);
+      check(maskStyle.maskImage.startsWith("linear-gradient(") && maskStyle.maskComposite.includes("intersect"),
+        "The viewport mask did not use intersecting gradients");
       check(card(view, "branch") === branchCard && !branchCard.inert && card(view, "other").inert &&
         getComputedStyle(view.surface).maskImage !== "none" && getComputedStyle(view.canvas).backgroundImage === background &&
         getComputedStyle(branchCard).backgroundImage === fill, "Focus changed layout or colors, or left hidden nodes interactive");
@@ -235,6 +235,27 @@
       check(view.focusNavigation.hidden && !card(view, "other").inert && !card(view, "child") &&
         view.selected.has(view.doc.resolve("branch")) && view.pan.x === saved.pan.x && view.pan.y === saved.pan.y &&
         view.zoom === saved.zoom && await read() === source, "Exit did not restore the original map or changed Markdown");
+    },
+
+    async "Reveal an off-screen card on entering focus and after navigation"() {
+      const { view } = await open("focus camera", "# Root ^root\n\n- Child ^child\n");
+      view.pan = { x: view.canvas.clientWidth + 1600, y: view.canvas.clientHeight + 1500 };
+      view.cameraAnchor = null;
+      view.applyCamera();
+      const inFrame = id => {
+        const rect = card(view, id).getBoundingClientRect();
+        const canvas = view.canvas.getBoundingClientRect();
+        return rect.left >= canvas.left && rect.right <= canvas.right && rect.top >= canvas.top &&
+          rect.bottom < view.focusNavigation.getBoundingClientRect().top;
+      };
+      await view.enterNodeFocus(view.doc.resolve("root"));
+      await until(() => !view.cameraPan && inFrame("root"), "Entering focus did not reveal the root promptly");
+      view.pan.x -= view.canvas.clientWidth;
+      view.applyCamera();
+      key(title(view, "root"), "d");
+      await until(() => !view.cameraPan && inFrame("child"), "Directional navigation did not reveal the child");
+      check(view.canvas.scrollLeft === 0 && view.canvas.scrollTop === 0, "Element focus scrolled the canvas independently of the camera");
+      view.exitFocus();
     },
 
     async "Step through focus by breadth, depth, and actual visit history"() {
@@ -613,6 +634,7 @@
       };
       const style = tab.containerEl.ownerDocument.head.createEl("style", { text:
         ".nmm.nmm-touch { flex: none; width: min(390px, 100%); height: 620px; }" });
+      let nativeBar;
       try {
         await tab.setViewState({ type: "empty", active: true });
         const { view, read } = await open("mobile editing", "# Root ^root\n\n- Branch ^branch\n  - Existing child ^child\n- New node ^placeholder\n");
@@ -627,9 +649,19 @@
           "Mobile did not use the compact Markdown label");
         check(view.selected.has(view.doc.resolve("root")) && within(card(view, "root"), view.canvas),
           "The mobile map did not open on the root");
+        const canvasBox = view.canvas.getBoundingClientRect();
+        nativeBar = view.canvas.ownerDocument.body.createDiv("mobile-navbar");
+        Object.assign(nativeBar.style, { position: "fixed", inset: "auto", top: canvasBox.bottom - 64 + "px",
+          left: canvasBox.left + "px", width: canvasBox.width + "px", height: "64px", opacity: "1" });
         const focusItem = await hold(title(view, "root"), "Focus Node");
         focusItem.click();
         await until(() => !view.focusNavigation.hidden, "Phone-width focus did not open");
+        await until(() => !view.focusMask.fading, "The phone-width spotlight did not settle");
+        check(view.focusNavigation.getBoundingClientRect().bottom <= nativeBar.getBoundingClientRect().top - 11,
+          "The focus controls overlap Obsidian’s bottom bar");
+        check(getComputedStyle(view.surface).maskImage.includes("rgba(0, 0, 0, 0)"),
+          "The focus mask did not hide surrounding content on mobile");
+        nativeBar.remove();
         const focusControl = label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]');
         const firstChild = focusControl("First child");
         check(firstChild.textContent === "D" && within(firstChild, view.canvas) && within(focusControl("Exit Focus"), view.canvas),
@@ -736,6 +768,7 @@
           document.caretRangeFromPoint = caretRangeFromPoint;
         }
       } finally {
+        nativeBar?.remove();
         win.matchMedia = matchMedia;
         style.remove();
         await tab.setViewState({ type: "empty", active: true });

@@ -224,7 +224,7 @@ class MindMapView extends FileView {
     });
     this.surface = this.canvas.createDiv("nmm-surface");
     this.stage = this.surface.createDiv("nmm-stage");
-    this.focusMask = new NodeFocusMask(this.surface, this.stage, this.markerId + "-focus");
+    this.focusMask = new NodeFocusMask(this.surface, this.stage);
     this.createFocusNavigation();
     const overlay = this.canvas.createDiv("nmm-canvas-tools");
     overlay.addEventListener("pointerdown", event => event.stopPropagation());
@@ -370,8 +370,11 @@ class MindMapView extends FileView {
       const node = [...this.cards].find(([, card]) => card === title.closest(".nmm-card"))?.[0];
       if (node) this.handleNodeKey(event, title, node);
     }, true);
-    this.observer = new ResizeObserver(() => {
+    this.observer = new ResizeObserver(entries => {
       if (this.initialRootPending) this.placeInitialRoot();
+      if (this.nodeFocus && entries.some(entry => entry.target === this.canvas)) {
+        this.showNodeInViewport(this.nodeFocus.node, false);
+      }
       this.requestDraw();
     });
     this.observer.observe(this.tree);
@@ -380,6 +383,7 @@ class MindMapView extends FileView {
     if (this.touchUI) {
       const viewport = this.canvas.ownerDocument.defaultView.visualViewport;
       const showEditor = () => {
+        if (this.nodeFocus) return this.showNodeInViewport(this.nodeFocus.node, false);
         const input = this.canvas.ownerDocument.activeElement;
         if (!input?.matches(".nmm-inline-edit") || !this.tree.contains(input)) return;
         const node = [...this.cards].find(([, card]) => card.contains(input))?.[0];
@@ -1542,7 +1546,7 @@ class MindMapView extends FileView {
     this.updateFocusNavigation();
     this.collapseAllButton.disabled = this.expandAllButton.disabled = true;
     this.updateArrowHighlights();
-    this.showNodeInViewport(node);
+    this.showNodeInViewport(node, true, 0);
   }
 
   visitFocusNode(node, historyIndex) {
@@ -1671,9 +1675,22 @@ class MindMapView extends FileView {
       right: Math.min(canvas.right, viewport ? viewport.offsetLeft + viewport.width : canvas.right),
       bottom: Math.min(canvas.bottom, viewport ? viewport.offsetTop + viewport.height : canvas.bottom),
     };
+    if (this.nodeFocus && this.touchUI) {
+      const win = this.canvas.ownerDocument.defaultView;
+      for (const bar of this.canvas.ownerDocument.querySelectorAll(".mobile-navbar, .mobile-toolbar")) {
+        const box = bar.getBoundingClientRect();
+        const style = win.getComputedStyle(bar);
+        if (box.height && box.bottom > frame.top && box.left < frame.right && box.right > frame.left &&
+            box.top >= frame.top && style.visibility === "visible" && Number(style.opacity) > 0) frame.bottom = Math.min(frame.bottom, box.top);
+      }
+      this.focusNavigation.style.setProperty("--nmm-focus-bottom-inset", Math.max(0, canvas.bottom - frame.bottom) + "px");
+    }
+    if (this.nodeFocus && this.focusNavigation.offsetHeight) {
+      const navTop = canvas.top + this.focusNavigation.offsetTop - 6;
+      if (navTop > frame.top) frame.bottom = Math.min(frame.bottom, navTop);
+    }
     if (frame.left >= frame.right || frame.top >= frame.bottom) return;
     const rect = card.getBoundingClientRect();
-    if (this.nodeFocus) frame.bottom = Math.min(frame.bottom, this.focusNavigation.getBoundingClientRect().top - 6);
     if (this.touchUI && !this.nodeFocus && !card.querySelector(".nmm-inline-edit")) {
       const actions = card.querySelector(".nmm-node-actions").getBoundingClientRect();
       if (actions.right - rect.left <= frame.right - frame.left - 24) frame.right -= actions.right - rect.right;
@@ -1682,7 +1699,7 @@ class MindMapView extends FileView {
       const margin = Math.min(72, (high - low) * .12);
       low += margin;
       high -= margin;
-      if (end - start > high - low) return start < low || start > high ? low - start : 0;
+      if (end - start > high - low) return this.nodeFocus || start < low || start > high ? low - start : 0;
       return Math.max(low - start, 0) + Math.min(high - end, 0);
     };
     const target = {
@@ -1691,8 +1708,9 @@ class MindMapView extends FileView {
     };
     if (animate) {
       const distance = Math.hypot(target.x - this.pan.x, target.y - this.pan.y);
-      this.panCameraTo(target, this.nodeFocus ? Math.max(duration ?? 0, distance / FOCUS_SPEED) : 200,
-        this.nodeFocus ? "linear" : undefined);
+      const travel = distance / FOCUS_SPEED;
+      const cameraDuration = this.nodeFocus ? (duration ? Math.max(duration, travel) : Math.min(travel, 480)) : 200;
+      this.panCameraTo(target, cameraDuration, this.nodeFocus && duration ? "linear" : undefined);
     }
     else {
       this.pan = target;
@@ -3806,37 +3824,21 @@ class MindMapView extends FileView {
 
 // A viewport-sized mask keeps the fade width constant as the stage pans and zooms.
 class NodeFocusMask {
-  constructor(surface, stage, id) {
+  constructor(surface, stage) {
     this.surface = surface;
     this.stage = stage;
     this.window = surface.ownerDocument.defaultView;
-    const add = (parent, tag, attrs = {}) => {
-      const element = surface.ownerDocument.createElementNS(SVG, tag);
-      for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
-      parent.append(element);
-      return element;
-    };
-    this.url = 'url("#' + id + '")';
-    const definitions = add(surface.parentElement, "svg", {
-      width: "100%", height: "100%", "aria-hidden": "true", class: "nmm-focus-defs",
-    });
-    const defs = add(definitions, "defs");
-    const filter = add(defs, "filter", { id: id + "-falloff", x: "-150%", y: "-150%", width: "400%", height: "400%" });
-    this.blur = add(filter, "feGaussianBlur");
-    this.mask = add(defs, "mask", {
-      id, x: 0, y: 0, width: "100%", height: "100%", maskUnits: "userSpaceOnUse", "mask-type": "alpha",
-    });
-    this.base = add(this.mask, "rect", { width: "100%", height: "100%", fill: "white" });
-    this.beam = add(this.mask, "g");
-    add(this.beam, "rect", { fill: "white", filter: "url(#" + id + "-falloff)" });
-    add(this.beam, "rect", { fill: "white" });
+    const standard = this.window.CSS.supports("mask-composite", "intersect");
+    this.imageProperty = standard ? "mask-image" : "-webkit-mask-image";
+    this.compositeProperty = standard ? "mask-composite" : "-webkit-mask-composite";
+    this.composite = standard ? "intersect" : "source-in, source-over";
   }
 
   enter(card) {
     this.clear();
+    this.surface.style.setProperty(this.compositeProperty, this.composite);
+    this.fade(1, 0);
     this.setCard(card);
-    this.surface.style.maskImage = this.url;
-    this.fade(this.base, 1, 0);
   }
 
   setCard(card) {
@@ -3866,51 +3868,59 @@ class NodeFocusMask {
   }
 
   reveal() {
-    this.stopFrame();
+    if (!this.bounds) return this.clear();
     this.card = this.flight = null;
-    this.fade(this.base, Number(this.window.getComputedStyle(this.base).opacity), 1).onfinish = () => this.clear();
+    this.fade(this.ambient, 1);
+    this.sync();
   }
 
   reducedMotion() {
     return this.window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
-  fade(element, from, to) {
-    for (const animation of element.getAnimations()) animation.cancel();
-    element.setAttribute("opacity", to);
-    return element.animate([{ opacity: from }, { opacity: to }], {
-      duration: this.reducedMotion() ? 0 : 540, easing: "cubic-bezier(.22,.61,.36,1)",
-    });
+  fade(from, to) {
+    this.ambient = from;
+    this.fading = { from, to, start: this.window.performance.now(), duration: this.reducedMotion() ? 0 : 540 };
   }
 
   sync(followCamera = this.followCamera) {
     this.followCamera = followCamera;
-    if (!this.card?.isConnected) return;
-    const card = this.card.getBoundingClientRect();
+    if (!this.card?.isConnected && !this.fading) return;
+    const now = this.window.performance.now();
     const surface = this.surface.getBoundingClientRect();
-    const target = {
-      x: card.left - surface.left, y: card.top - surface.top,
-      width: card.width, height: card.height, radius: Math.min(18, card.width / this.card.offsetWidth * 10) || 10,
-    };
+    const card = this.card?.getBoundingClientRect();
+    const target = card ? {
+      x: card.left - surface.left, y: card.top - surface.top, width: card.width, height: card.height,
+    } : this.bounds;
     this.bounds = target;
     if (this.flight) {
       const { from, start, duration } = this.flight;
-      const progress = Math.min(1, (this.window.performance.now() - start) / duration);
+      const progress = Math.min(1, (now - start) / duration);
       const stage = this.stage.getBoundingClientRect();
       const origin = { ...from, x: from.x + stage.x - from.stageX, y: from.y + stage.y - from.stageY };
       for (const key of Object.keys(target)) target[key] = origin[key] + (target[key] - origin[key]) * progress;
       if (progress === 1) this.flight = null;
     }
-    const spread = Math.max(42, Math.min(85, Math.min(surface.width, surface.height) * .16));
-    for (const [index, rect] of [...this.beam.children].entries()) {
-      const inset = index === 0 ? spread : 4;
-      const { x, y, width, height, radius } = target;
-      for (const [key, value] of Object.entries({
-        x: x - inset, y: y - inset, width: width + inset * 2, height: height + inset * 2, rx: radius + inset,
-      })) rect.setAttribute(key, value);
+    if (this.fading) {
+      const { from, to, start, duration } = this.fading;
+      const progress = duration ? Math.min(1, (now - start) / duration) : 1;
+      this.ambient = from + (to - from) * (1 - (1 - progress) ** 2);
+      if (progress === 1) {
+        this.fading = null;
+        if (to === 1) return this.clear();
+      }
     }
-    this.blur.setAttribute("stdDeviation", spread * .62);
-    if ((this.flight || this.followCamera) && !this.frame) this.frame = this.window.requestAnimationFrame(() => {
+    const spread = Math.max(42, Math.min(85, Math.min(surface.width, surface.height) * .16));
+    const ambient = "rgba(0, 0, 0, " + this.ambient.toFixed(3) + ")";
+    // Intersect two axis gradients so even the corners of a wide or tall card stay lit.
+    const gradient = (direction, origin, size) => {
+      const start = origin - 4, end = origin + size + 4;
+      return "linear-gradient(" + direction + ", " + ambient + " " + (start - spread) + "px, " +
+        "#000 " + start + "px " + end + "px, " + ambient + " " + (end + spread) + "px)";
+    };
+    this.surface.style.setProperty(this.imageProperty,
+      gradient("to right", target.x, target.width) + ", " + gradient("to bottom", target.y, target.height));
+    if ((this.flight || this.fading || this.followCamera) && !this.frame) this.frame = this.window.requestAnimationFrame(() => {
       this.frame = 0;
       this.sync();
     });
@@ -3923,11 +3933,10 @@ class NodeFocusMask {
 
   clear() {
     this.stopFrame();
-    this.card = this.flight = this.bounds = null;
+    this.card = this.flight = this.bounds = this.fading = null;
     this.followCamera = false;
-    this.surface.style.removeProperty("mask-image");
-    for (const animation of this.base.getAnimations()) animation.cancel();
-    this.base.setAttribute("opacity", 1);
+    this.surface.style.removeProperty(this.imageProperty);
+    this.surface.style.removeProperty(this.compositeProperty);
   }
 }
 
