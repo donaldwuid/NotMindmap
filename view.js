@@ -260,7 +260,11 @@ class MindMapView extends FileView {
     this.stage.append(this.arrowHandles);
     this.focusRelations = [this.svg, this.boundaryBorders, this.boundaryLabels, this.arrowOverlay, this.arrowLabels, this.arrowHandles];
     this.canvas.addEventListener("click", event => {
-      if (this.nodeFocus && this.tree.contains(event.target) && !event.target.closest("a")) event.stopPropagation();
+      if (!this.nodeFocus || !this.tree.contains(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const card = event.target.closest(".nmm-focus-ancestor");
+      if (card) this.visitFocusNode(this.focusAncestorCards.get(card));
     }, true);
     for (const type of ["dblclick", "dragstart", "paste"]) {
       this.canvas.addEventListener(type, event => {
@@ -285,8 +289,11 @@ class MindMapView extends FileView {
               if (direction) this.navigateFocus(direction);
               else this.stepFocus(event.shiftKey);
             }
-          } else if (event.target.matches(".nmm-title, .nmm-cell") && event.key === "Enter") {
+          } else if (event.key === "Enter" && this.tree.contains(event.target)) {
             event.preventDefault();
+            event.stopImmediatePropagation();
+            const card = event.target.closest(".nmm-focus-ancestor");
+            if (card) this.visitFocusNode(this.focusAncestorCards.get(card));
           }
         }
         return;
@@ -605,7 +612,7 @@ class MindMapView extends FileView {
     const onBoundary = target.closest("[data-boundary]");
     const boundaryDoc = onBoundary && this.doc;
     const gesture = this.touchGesture = { start: point, target, dragged: false };
-    if (this.arrowOrigin || this.touchMode === "move" || this.boundaryDraft || target.closest(".nmm-table-wrap")) return;
+    if (this.nodeFocus || this.arrowOrigin || this.touchMode === "move" || this.boundaryDraft || target.closest(".nmm-table-wrap")) return;
     gesture.openMenu = () => {
       const position = { clientX: point.x, clientY: point.y };
       if (onBoundary) {
@@ -1362,7 +1369,6 @@ class MindMapView extends FileView {
       cls: "nmm-focus-nav", attr: { hidden: true, "aria-label": "Focus Node navigation" },
     });
     nav.addEventListener("pointerdown", event => event.stopPropagation());
-    this.focusPath = nav.createDiv({ cls: "nmm-focus-path", attr: { "aria-label": "Ancestor path" } });
     const controls = nav.createDiv("nmm-focus-buttons");
     const directions = controls.createDiv({ cls: "nmm-focus-group nmm-focus-directions", attr: { role: "group", "aria-label": "Node directions" } });
     this.focusDirections = [
@@ -1372,7 +1378,7 @@ class MindMapView extends FileView {
       ["child", "chevron-right", "First child", "D", "ArrowRight"],
     ].map(([direction, icon, label, letter, arrow]) => {
       const go = () => this.navigateFocus(direction);
-      const button = this.touchUI ? this.button(directions, letter, go, label) : this.toolbarIcon(directions, icon, label, go);
+      const button = this.toolbarIcon(directions, icon, label, go);
       button.title = label + " · " + letter + " / " + arrow;
       button.setAttribute("aria-keyshortcuts", letter + " " + arrow);
       button.style.gridArea = direction;
@@ -1388,7 +1394,6 @@ class MindMapView extends FileView {
     this.stepForward.classList.add("nmm-focus-forward");
     const tools = controls.createDiv({ cls: "nmm-focus-group", attr: { role: "group", "aria-label": "Search and exit" } });
     this.focusSearch = this.toolbarIcon(tools, "search", "Find nodes", () => this.findNode());
-    this.focusBack = this.toolbarIcon(tools, "undo-2", "Back to search origin", () => this.returnFromSearch());
     this.toolbarIcon(tools, "x", "Exit Focus", () => this.exitFocus());
     this.focusOrderLabel = nav.createSpan({ cls: "nmm-focus-order", attr: { role: "status" } });
   }
@@ -1464,14 +1469,6 @@ class MindMapView extends FileView {
     this.visitFocusNode(node, index < state.history.length ? index : undefined);
   }
 
-  showFocusChoices(nodes, button) {
-    if (!nodes.length) return;
-    const menu = new Menu();
-    for (const node of nodes) menu.addItem(item => item.setTitle(node.text || "Empty node").onClick(() => this.visitFocusNode(node)));
-    const rect = button.getBoundingClientRect();
-    menu.showAtPosition({ x: rect.left, y: rect.top, overlap: true });
-  }
-
   updateFocusNavigation() {
     const active = Boolean(this.nodeFocus);
     this.focusNavigation.hidden = !active;
@@ -1479,22 +1476,6 @@ class MindMapView extends FileView {
     this.updateHistoryButtons();
     this.updateSearchBack();
     if (!active) return;
-    const hadPathFocus = this.focusPath.contains(this.focusPath.ownerDocument.activeElement);
-    const ancestors = this.focusAncestors();
-    this.focusPath.empty();
-    if (ancestors.length > 1) {
-      const more = this.button(this.focusPath, "…", () => this.showFocusChoices(ancestors, more), "Show ancestor path");
-      more.setAttribute("aria-haspopup", "menu");
-    }
-    const parent = ancestors.at(-1);
-    if (parent) {
-      const label = parent.text || "Empty node";
-      this.button(this.focusPath, focusPathLabel(label), () => this.visitFocusNode(parent), label);
-      this.focusPath.createSpan({ text: "›", attr: { "aria-hidden": "true" } });
-    }
-    const label = this.nodeFocus.node.text || "Empty node";
-    this.focusPath.createSpan({ cls: "nmm-focus-path-current", text: focusPathLabel(label),
-      attr: { "aria-current": "location", role: "status", title: label } });
     for (const { direction, button } of this.focusDirections) {
       button.disabled = !this.focusNeighbor(direction);
     }
@@ -1502,22 +1483,17 @@ class MindMapView extends FileView {
     this.stepForward.disabled = !this.nextFocusStep();
     this.focusOrderLabel.setText(this.nodeFocus.depthFirst ? "Depth-first" : "Breadth-first");
     const activeButton = this.canvas.ownerDocument.activeElement;
-    if (hadPathFocus || (this.focusNavigation.contains(activeButton) && (activeButton.disabled || activeButton.hidden))) {
+    if (this.focusNavigation.contains(activeButton) && activeButton.disabled) {
       this.focusSearch.focus({ preventScroll: true });
     }
   }
 
   updateSearchBack() {
     this.backButton.hidden = Boolean(this.nodeFocus) || !this.searchReturn;
-    this.focusBack.hidden = !this.nodeFocus?.searchReturn;
   }
 
   returnFromSearch() {
-    if (!this.nodeFocus) return this.restoreView("searchReturn");
-    const node = this.nodeFocus.searchReturn;
-    this.nodeFocus.searchReturn = null;
-    this.updateSearchBack();
-    if (node) this.visitFocusNode(node);
+    return this.restoreView("searchReturn");
   }
 
   async enterNodeFocus(node) {
@@ -1537,11 +1513,11 @@ class MindMapView extends FileView {
     this.clearArrowHover();
     this.selectedArrow = this.arrowEndpoint = null;
     this.nodeFocus = {
-      node, returnView: this.captureView(), unfolded: new Set(), searchReturn: null,
+      node, returnView: this.captureView(), unfolded: new Set(),
       depthFirst: false, history: [node], index: 0,
     };
-    this.focusMask.enter(this.cards.get(node));
     this.setFocusCard(this.cards.get(node));
+    this.focusMask.enter(this.cards.get(node));
     this.focusNode(node);
     this.updateFocusNavigation();
     this.collapseAllButton.disabled = this.expandAllButton.disabled = true;
@@ -1551,7 +1527,8 @@ class MindMapView extends FileView {
 
   visitFocusNode(node, historyIndex) {
     const state = this.nodeFocus;
-    if (!state || !this.doc.nodes.includes(node) || node === state.node) return;
+    if (!state || !node || !this.doc.nodes.includes(node) || node === state.node) return;
+    const returningToAncestor = this.focusAncestorCards.has(this.cards.get(node));
     this.stopCameraPan();
     this.closeReference();
     const previous = this.cards.get(state.node);
@@ -1570,19 +1547,26 @@ class MindMapView extends FileView {
     }
     const card = this.cards.get(node);
     this.setFocusCard(card);
-    const duration = this.focusMask.move(card, from);
+    const duration = this.focusMask.move(card, returningToAncestor ? null : from);
     this.focusNode(node, !this.focusNavigation.contains(this.canvas.ownerDocument.activeElement));
     this.updateFocusNavigation();
     this.showNodeInViewport(node, true, duration);
   }
 
   setFocusCard(active) {
-    if (active && this.focusCard === active) return;
-    this.focusCard = active;
+    this.focusAncestorCards = new Map();
+    if (active) {
+      for (const node of this.focusAncestors()) {
+        const card = this.cards.get(node);
+        if (card && card !== active) this.focusAncestorCards.set(card, node);
+      }
+    }
+    this.focusMask.ancestors = [...this.focusAncestorCards.keys()];
     this.canvas.classList.toggle("nmm-node-focus", Boolean(active));
     for (const card of this.cards.values()) {
-      card.inert = Boolean(active && card !== active);
-      card.classList.toggle("nmm-focus-current", card === active);
+      const ancestor = this.focusAncestorCards.has(card);
+      card.inert = Boolean(active && card !== active && !ancestor);
+      card.classList.toggle("nmm-focus-ancestor", ancestor);
     }
     for (const layer of this.focusRelations) layer.toggleAttribute("inert", Boolean(active));
     if (active) this.cardObserver.observe(active);
@@ -1623,7 +1607,6 @@ class MindMapView extends FileView {
       onChooseSuggestion(node) {
         if (doc !== view.doc) return;
         if (view.nodeFocus) {
-          if (node !== view.nodeFocus.node) view.nodeFocus.searchReturn ??= view.nodeFocus.node;
           view.visitFocusNode(node);
         } else {
           view.searchReturn ??= view.captureView();
@@ -1702,10 +1685,25 @@ class MindMapView extends FileView {
       if (end - start > high - low) return this.nodeFocus || start < low || start > high ? low - start : 0;
       return Math.max(low - start, 0) + Math.min(high - end, 0);
     };
-    const target = {
-      x: this.pan.x + shift(rect.left, rect.right, frame.left, frame.right),
-      y: this.pan.y + shift(rect.top, rect.bottom, frame.top, frame.bottom),
-    };
+    let dx = shift(rect.left, rect.right, frame.left, frame.right);
+    let dy = shift(rect.top, rect.bottom, frame.top, frame.bottom);
+    if (this.nodeFocus) {
+      let left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
+      for (const ancestor of [...this.focusAncestorCards.keys()].reverse()) {
+        const box = ancestor.getBoundingClientRect();
+        const nextLeft = Math.min(left, box.left), nextRight = Math.max(right, box.right);
+        const nextTop = Math.min(top, box.top), nextBottom = Math.max(bottom, box.bottom);
+        if (nextRight - nextLeft > (frame.right - frame.left) * .76 ||
+            nextBottom - nextTop > (frame.bottom - frame.top) * .76) break;
+        left = nextLeft;
+        right = nextRight;
+        top = nextTop;
+        bottom = nextBottom;
+      }
+      dx = shift(left, right, frame.left, frame.right);
+      dy = shift(top, bottom, frame.top, frame.bottom);
+    }
+    const target = { x: this.pan.x + dx, y: this.pan.y + dy };
     if (animate) {
       const distance = Math.hypot(target.x - this.pan.x, target.y - this.pan.y);
       const travel = distance / FOCUS_SPEED;
@@ -1835,7 +1833,6 @@ class MindMapView extends FileView {
       }
       state.history = history;
       state.index = historyIndex;
-      if (state.searchReturn) state.searchReturn = follow(state.searchReturn);
       const remap = key => {
         const prior = this.resolveNode(key);
         const next = prior && follow(prior);
@@ -3831,12 +3828,13 @@ class NodeFocusMask {
     const standard = this.window.CSS.supports("mask-composite", "intersect");
     this.imageProperty = standard ? "mask-image" : "-webkit-mask-image";
     this.compositeProperty = standard ? "mask-composite" : "-webkit-mask-composite";
-    this.composite = standard ? "intersect" : "source-in, source-over";
+    this.intersect = standard ? "intersect" : "source-in";
+    this.add = standard ? "add" : "source-over";
+    this.ancestors = [];
   }
 
   enter(card) {
     this.clear();
-    this.surface.style.setProperty(this.compositeProperty, this.composite);
     this.fade(1, 0);
     this.setCard(card);
   }
@@ -3918,8 +3916,21 @@ class NodeFocusMask {
       return "linear-gradient(" + direction + ", " + ambient + " " + (start - spread) + "px, " +
         "#000 " + start + "px " + end + "px, " + ambient + " " + (end + spread) + "px)";
     };
-    this.surface.style.setProperty(this.imageProperty,
-      gradient("to right", target.x, target.width) + ", " + gradient("to bottom", target.y, target.height));
+    // Add stationary ancestor lights over the intersecting gradients of the moving beam.
+    const lights = this.ancestors.map(element => {
+      const box = element.getBoundingClientRect();
+      const rx = (box.width / 2 + 4) * Math.SQRT2;
+      const ry = (box.height / 2 + 4) * Math.SQRT2;
+      const halo = 1 + spread / 2 / Math.max(rx, ry);
+      const x = box.left - surface.left + box.width / 2;
+      const y = box.top - surface.top + box.height / 2;
+      return "radial-gradient(ellipse " + rx * halo + "px " + ry * halo + "px at " + x + "px " + y +
+        "px, #000 " + 100 / halo + "%, transparent 100%)";
+    });
+    this.surface.style.setProperty(this.imageProperty, [...lights,
+      gradient("to right", target.x, target.width), gradient("to bottom", target.y, target.height)].join(", "));
+    this.surface.style.setProperty(this.compositeProperty,
+      [...lights.map(() => this.add), this.intersect, this.add].join(", "));
     if ((this.flight || this.fading || this.followCamera) && !this.frame) this.frame = this.window.requestAnimationFrame(() => {
       this.frame = 0;
       this.sync();
@@ -3938,17 +3949,6 @@ class NodeFocusMask {
     this.surface.style.removeProperty(this.imageProperty);
     this.surface.style.removeProperty(this.compositeProperty);
   }
-}
-
-const focusPathSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-function focusPathLabel(label) {
-  const preview = label.replace(/\s+/g, " ").trim();
-  let count = 0;
-  for (const { index } of focusPathSegmenter.segment(preview)) {
-    if (count++ === 16) return preview.slice(0, index).trimEnd() + "…";
-  }
-  return preview;
 }
 
 function isImagePaste(event) {

@@ -187,7 +187,7 @@
         Math.abs(left.y - down.y) < 1 && Math.abs(right.y - down.y) < 1 && left.x < down.x && down.x < right.x,
         "Desktop direction buttons did not match the keyboard layout");
       const maskStyle = getComputedStyle(view.surface);
-      check(maskStyle.maskImage.startsWith("linear-gradient(") && maskStyle.maskComposite.includes("intersect"),
+      check(maskStyle.maskImage.includes("linear-gradient(") && maskStyle.maskComposite.includes("intersect"),
         "The viewport mask did not use intersecting gradients");
       check(card(view, "branch") === branchCard && !branchCard.inert && card(view, "other").inert &&
         getComputedStyle(view.surface).maskImage !== "none" && getComputedStyle(view.canvas).backgroundImage === background &&
@@ -217,9 +217,20 @@
       check(view.nodeFocus.node.id === "detail", "W and D did not visit the previous sibling and first child");
       key(title(view, "detail"), "ArrowLeft");
       check(view.nodeFocus.node.id === "child", "Left did not visit the parent");
-      click("Show ancestor path");
-      (await menuItem("Root")).click();
-      check(view.nodeFocus.node.id === "root", "Ancestor menu did not jump to the root");
+      const lit = id => card(view, id).classList.contains("nmm-focus-ancestor") && !card(view, id).inert;
+      check(lit("branch") && lit("root") && card(view, "peer").inert &&
+        (getComputedStyle(view.surface).maskImage.match(/radial-gradient/g) || []).length === 2 &&
+        !view.focusNavigation.querySelector("[aria-label=\"Ancestor path\"]"),
+        "Focus did not light exactly the clickable ancestors or still showed the path");
+      title(view, "root").click();
+      check(view.nodeFocus.node.id === "root" && card(view, "branch").inert && card(view, "child").inert &&
+        !getComputedStyle(view.surface).maskImage.includes("radial-gradient") && !view.focusMask.flight,
+        "Clicking the root did not extinguish its descendants");
+      click("Step Back");
+      check(view.nodeFocus.node.id === "child" && lit("root") && lit("branch"),
+        "Step Back did not return to the node visited before the ancestor click");
+      click("Step Forward");
+      check(view.nodeFocus.node.id === "root", "Step Forward did not replay the ancestor click");
       click("Find nodes");
       const search = await until(() => document.querySelector(".prompt input"), "Search did not open");
       search.value = "Detail";
@@ -228,8 +239,8 @@
         "Search did not find the detail");
       result.click();
       check(view.nodeFocus.node.id === "detail", "Search did not move within focus");
-      click("Back to search origin");
-      check(view.nodeFocus.node.id === "root", "Search return did not restore the origin");
+      click("Step Back");
+      check(view.nodeFocus.node.id === "root", "History did not restore the node visited before search");
       click("Exit Focus");
       await until(() => getComputedStyle(view.surface).maskImage === "none", "Exit left the content masked");
       check(view.focusNavigation.hidden && !card(view, "other").inert && !card(view, "child") &&
@@ -290,11 +301,11 @@
       if (short) {
         await until(() => !view.focusMask.flight, "The spotlight did not settle");
         const start = view.focusMask.position();
-        const root = card(view, "root").getBoundingClientRect();
+        const peer = card(view, "b1").getBoundingClientRect();
         const surface = view.surface.getBoundingClientRect();
-        const distance = Math.hypot(root.x - surface.x + root.width / 2 - start.x - start.width / 2,
-          root.y - surface.y + root.height / 2 - start.y - start.height / 2);
-        view.visitFocusNode(view.doc.resolve("root"));
+        const distance = Math.hypot(peer.x - surface.x + peer.width / 2 - start.x - start.width / 2,
+          peer.y - surface.y + peer.height / 2 - start.y - start.height / 2);
+        view.visitFocusNode(view.doc.resolve("b1"));
         check(Math.abs(distance / view.focusMask.flight.duration - .65) < .02,
           "The spotlight's duration was not proportional to travel distance");
       }
@@ -664,16 +675,19 @@
         nativeBar.remove();
         const focusControl = label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]');
         const firstChild = focusControl("First child");
-        check(firstChild.textContent === "D" && within(firstChild, view.canvas) && within(focusControl("Exit Focus"), view.canvas),
-          "WASD navigation did not fit the phone viewport");
+        check(firstChild.querySelector("svg") && within(firstChild, view.canvas) && within(focusControl("Exit Focus"), view.canvas),
+          "Direction arrows did not fit the phone viewport");
         const [w, a, s, d] = ["Previous sibling", "Parent", "Next sibling", "First child"]
           .map(label => focusControl(label).getBoundingClientRect());
         check(w.y < s.y && Math.abs(w.x - s.x) < 1 &&
           Math.abs(a.y - s.y) < 1 && Math.abs(d.y - s.y) < 1 && a.x < s.x && s.x < d.x,
-          "WASD did not match the keyboard layout");
+          "Direction arrows did not match the keyboard layout");
         firstChild.click();
         check(view.nodeFocus.node.id === "branch" && !document.querySelector(".menu-item"),
-          "D did not move directly to the first child");
+          "The right arrow did not move directly to the first child");
+        title(view, "root").click();
+        check(view.nodeFocus.node.id === "root" && card(view, "branch").inert,
+          "Tapping the lit ancestor did not return to the root");
         focusControl("Exit Focus").click();
         await until(() => getComputedStyle(view.surface).maskImage === "none", "Phone-width focus did not exit");
         view.showNodeInViewport(view.doc.resolve("branch"), false);

@@ -113,7 +113,22 @@ function testTouchInput(obsidian) {
     assert.equal(evaluate("nmmTouchTest.view.reference.panel.hidden && getComputedStyle(nmmTouchTest.view.toolbar).display !== 'none'"),
       true, "Closing the preview did not return to the map");
 
-    console.log("PASS Browser touch input at phone width opens menus, edits Markdown, and resizes the reference preview");
+    assert.equal(evaluate(`(async () => {
+      const { view } = nmmTouchTest;
+      await view.enterNodeFocus(view.doc.resolve("start"));
+      return view.nodeFocus?.node.id === "start";
+    })()`), true, "Touch fixture did not enter node focus");
+    pause(540);
+    const ancestor = card("root");
+    tap(ancestor);
+    assert.equal(evaluate(`(() => {
+      const { view } = nmmTouchTest;
+      return view.nodeFocus.node.id === "root" && view.cards.get(view.doc.resolve("start")).inert;
+    })()`), true, "A browser tap did not focus the lit ancestor");
+    tap(point("nmmTouchTest.view.stepBack"));
+    assert.equal(evaluate("nmmTouchTest.view.nodeFocus.node.id === 'start'"), true, "Touch history missed the previous node");
+
+    console.log("PASS Browser touch input at phone width opens menus, edits Markdown, resizes previews, and navigates focus history");
   } finally {
     try {
       evaluate(`(async () => {

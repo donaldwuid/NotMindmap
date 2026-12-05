@@ -328,6 +328,8 @@
 .nmm-node-focus .nmm-card .nmm-node-actions,
 .nmm-node-focus :is(.nmm-table-grip, .nmm-image-handle, .nmm-sort, .nmm-table-tools) { visibility: hidden; }
 .nmm-node-focus .nmm-title { cursor: default; }
+.nmm-node-focus .nmm-focus-ancestor,
+.nmm-node-focus .nmm-focus-ancestor .nmm-title { cursor: pointer; }
 .nmm-focus-nav {
   position: absolute;
   z-index: 6;
@@ -351,16 +353,6 @@
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.nmm-focus-path {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-}
 .nmm-focus-nav button {
   padding: 0 6px;
   min-width: 28px;
@@ -368,14 +360,6 @@
   background: transparent;
   box-shadow: none;
 }
-.nmm-focus-path button, .nmm-focus-path-current {
-  display: block;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: inherit;
-}
-.nmm-focus-path-current { min-width: 0; color: var(--text-normal); }
 .nmm-focus-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; }
 .nmm-focus-group { display: flex; align-items: center; }
 .nmm-focus-directions {
