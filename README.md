@@ -10,13 +10,13 @@ Along with smooth everyday mind map editing, here’s what stands out.
 
 ## Standout features
 
-- **Desktop and mobile.** Organize the same Markdown note with keyboard shortcuts and drag-and-drop on desktop, or with touch gestures and long-press menus on mobile.
-- **Editable tables.** Compare values while keeping the header and first column in view as you scroll a large table. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown.
-- **Summaries.** Capture the takeaway from a branch or a selection. A branch summary stays visible when the branch is folded.
-- **Labeled cross-links.** Connect related ideas across branches and label how they relate. Each node keeps its place in the Markdown hierarchy.
-- **Boundaries.** Group related nodes and optionally label what they have in common. The boundary follows its member nodes as the map lays them out.
-- **Reference previews.** Read a linked note or passage beside the map and use its table of contents to explore the context.
-- **Branch focus and search.** Focus on one branch or find nodes across the map, including folded branches.
+- **Focus and navigation.** Isolate a branch or follow one node at a time with a moving spotlight. Read breadth-first or depth-first, retrace your steps, or jump to an ancestor or search result.
+- **Summaries.** Capture the takeaway from a branch or selection. A branch summary stays visible when the branch is folded.
+- **Labeled cross-links.** Explain how ideas in separate branches relate while keeping each idea in its place in the Markdown hierarchy.
+- **Boundaries.** Group related nodes and label what they have in common. The boundary follows its member nodes as the map lays them out.
+- **Reference previews.** Read a linked note or passage beside the map, with a table of contents for navigating the reference.
+- **Editable tables.** Compare values while keeping the header and first column in view. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown.
+- **Desktop and mobile.** Use keyboard shortcuts and drag-and-drop on desktop, or touch gestures and long-press menus on mobile.
 
 ## Installation
 

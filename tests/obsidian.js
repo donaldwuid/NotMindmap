@@ -150,16 +150,134 @@
 
     async "Focus and restore a branch from the toolbar"() {
       const { view } = await open("toolbar focus", "# Root ^root\n\n- Branch ^branch\n  - Child ^child\n- Other ^other\n");
-      const button = view.toolbar.querySelector('[aria-label="Focus branch"]');
-      check(button?.disabled, "Focus was available without a selected node");
+      const button = view.toolbar.querySelector('[aria-label="Focus"]');
+      check(!button?.disabled, "Focus was unavailable without a selected node");
+      button.click();
+      (await menuItem("Focus Node")).click();
+      await until(() => view.nodeFocus?.node.id === "root", "Focus did not start at the root");
+      button.click();
+      check(!view.selected.size, "Root focus did not restore an empty selection");
       title(view, "branch").click();
       check(!button.disabled, "The toolbar could not focus the selected branch");
       button.click();
-      check(button.getAttribute("aria-label") === "Exit branch focus" && button.getAttribute("aria-pressed") === "true" &&
+      (await menuItem("Focus Branch")).click();
+      check(button.getAttribute("aria-label") === "Exit Focus" && button.getAttribute("aria-pressed") === "true" &&
         card(view, "child") && !card(view, "other"), "The toolbar did not enter branch focus");
       button.click();
-      check(button.getAttribute("aria-label") === "Focus branch" && button.getAttribute("aria-pressed") === "false" &&
+      check(button.getAttribute("aria-label") === "Focus" && button.getAttribute("aria-pressed") === "false" &&
         card(view, "other") && view.selected.has(view.doc.resolve("branch")), "The toolbar did not restore the previous view");
+    },
+
+    async "Read one node at a time, jump across folds, and restore the original view"() {
+      const source = "# Root ^root\n\n- Branch ^branch\n  - Child ^child\n    - Detail ^detail\n  - Peer ^peer\n- Other ^other\n";
+      const { view, read } = await open("node focus", source);
+      const click = label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]').click();
+      view.toggleFold(view.doc.resolve("branch"));
+      title(view, "branch").click();
+      const saved = view.captureView();
+      const background = getComputedStyle(view.canvas).backgroundImage;
+      const branchCard = card(view, "branch");
+      const fill = getComputedStyle(branchCard).backgroundImage;
+      clickContext(title(view, "branch"), ...center(title(view, "branch")));
+      (await menuItem("Focus Node")).click();
+      await until(() => !view.focusNavigation.hidden, "Node focus did not open");
+      const [up, left, down, right] = ["Previous sibling", "Parent", "Next sibling", "First child"]
+        .map(label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]').getBoundingClientRect());
+      check(up.top < down.top && Math.abs(up.x - down.x) < 1 &&
+        Math.abs(left.y - down.y) < 1 && Math.abs(right.y - down.y) < 1 && left.x < down.x && down.x < right.x,
+        "Desktop direction buttons did not match the keyboard layout");
+      const maskViewport = view.canvas.querySelector(".nmm-focus-defs").getBoundingClientRect();
+      check(maskViewport.width >= view.canvas.clientWidth && maskViewport.height >= view.canvas.clientHeight,
+        "The mask definitions have no viewport to resolve their bounds");
+      check(card(view, "branch") === branchCard && !branchCard.inert && card(view, "other").inert &&
+        getComputedStyle(view.surface).maskImage !== "none" && getComputedStyle(view.canvas).backgroundImage === background &&
+        getComputedStyle(branchCard).backgroundImage === fill, "Focus changed layout or colors, or left hidden nodes interactive");
+      click("First child");
+      check(view.nodeFocus.node.id === "child" && !card(view, "child").inert && !document.querySelector(".menu-item"),
+        "First child did not open directly through its fold");
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const mask = view.focusMask;
+        const flight = mask.flight;
+        check(flight?.duration > 0, "The spotlight did not start moving");
+        // Sample halfway through the flight independently of the renderer frame rate.
+        const start = flight.start;
+        flight.start = performance.now() - flight.duration / 2;
+        mask.sync();
+        flight.start = start;
+        const stage = view.stage.getBoundingClientRect();
+        const originX = flight.from.x + stage.x - flight.from.stageX;
+        const targetX = card(view, "child").getBoundingClientRect().left - view.surface.getBoundingClientRect().left;
+        check(mask.flight && mask.bounds.x > originX && mask.bounds.x < targetX,
+          "The spotlight skipped its intermediate position");
+      }
+      key(title(view, "child"), "ArrowDown");
+      check(view.nodeFocus.node.id === "peer" && card(view, "child").inert, "Down did not visit the next sibling");
+      key(title(view, "peer"), "w");
+      key(title(view, "child"), "D");
+      check(view.nodeFocus.node.id === "detail", "W and D did not visit the previous sibling and first child");
+      key(title(view, "detail"), "ArrowLeft");
+      check(view.nodeFocus.node.id === "child", "Left did not visit the parent");
+      click("Show ancestor path");
+      (await menuItem("Root")).click();
+      check(view.nodeFocus.node.id === "root", "Ancestor menu did not jump to the root");
+      click("Find nodes");
+      const search = await until(() => document.querySelector(".prompt input"), "Search did not open");
+      search.value = "Detail";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      const result = await until(() => [...document.querySelectorAll(".suggestion-item")].find(el => el.textContent.startsWith("Detail")),
+        "Search did not find the detail");
+      result.click();
+      check(view.nodeFocus.node.id === "detail", "Search did not move within focus");
+      click("Back to search origin");
+      check(view.nodeFocus.node.id === "root", "Search return did not restore the origin");
+      click("Exit Focus");
+      await until(() => getComputedStyle(view.surface).maskImage === "none", "Exit left the content masked");
+      check(view.focusNavigation.hidden && !card(view, "other").inert && !card(view, "child") &&
+        view.selected.has(view.doc.resolve("branch")) && view.pan.x === saved.pan.x && view.pan.y === saved.pan.y &&
+        view.zoom === saved.zoom && await read() === source, "Exit did not restore the original map or changed Markdown");
+    },
+
+    async "Step through focus by breadth, depth, and actual visit history"() {
+      const source = "# Root ^root\n\n- A ^a\n  - A1 ^a1\n    - A11 ^a11\n  - A2 ^a2\n- B ^b\n  - B1 ^b1\n";
+      const { view, read } = await open("focus steps", source);
+      await view.enterNodeFocus(view.doc.resolve("root"));
+      const current = () => view.nodeFocus.node.id;
+      const press = (keyName, options) => key(title(view, current()), keyName, options);
+      const stepTo = (id, message) => {
+        press(" ");
+        check(current() === id, message);
+      };
+      check(view.stepBack.disabled && view.focusOrderLabel.textContent === "Breadth-first", "Focus did not start breadth-first");
+      stepTo("a", "Space did not visit the first child");
+      const short = view.focusMask.flight?.duration;
+      stepTo("b", "Space did not finish the current level before descending");
+      stepTo("a1", "Breadth-first did not continue at the next level");
+      press(" ", { shiftKey: true });
+      check(current() === "b", "Shift+Space did not retrace the actual visit");
+      stepTo("a1", "Forward did not replay history");
+      press("a");
+      press("d");
+      check(current() === "a1" && view.focusOrderLabel.textContent === "Depth-first", "D did not switch to depth-first");
+      stepTo("a11", "Depth-first skipped the current subtree");
+      view.stepBack.click();
+      press("s");
+      check(current() === "a2" && view.focusOrderLabel.textContent === "Breadth-first", "S did not switch back to breadth-first");
+      view.stepForward.click();
+      check(current() === "b1" && !view.stepForward.disabled, "A new route retained the abandoned forward history");
+      stepTo("a11", "Breadth-first missed the last level");
+      check(view.stepForward.disabled && await read() === source, "End of reading or Markdown was incorrect");
+      if (short) {
+        await until(() => !view.focusMask.flight, "The spotlight did not settle");
+        const start = view.focusMask.position();
+        const root = card(view, "root").getBoundingClientRect();
+        const surface = view.surface.getBoundingClientRect();
+        const distance = Math.hypot(root.x - surface.x + root.width / 2 - start.x - start.width / 2,
+          root.y - surface.y + root.height / 2 - start.y - start.height / 2);
+        view.visitFocusNode(view.doc.resolve("root"));
+        check(Math.abs(distance / view.focusMask.flight.duration - .65) < .02,
+          "The spotlight's duration was not proportional to travel distance");
+      }
+      view.exitFocus();
     },
 
     async "Switch arrow layers directly and keep menus scoped"() {
@@ -174,7 +292,7 @@
         JSON.stringify(groups.slice(0, 8)) === JSON.stringify([
           ["Undo", "Redo"], ["Add child", "Add sibling below", "Add sibling above"], ["Collapse all", "Expand all"],
           ["Find nodes"], [arrowLayer.getAttribute("aria-label")],
-          ["Focus branch"], ["Recenter map"], ["Zoom out", "Reset zoom", "Zoom in"],
+          ["Focus"], ["Recenter map"], ["Zoom out", "Reset zoom", "Zoom in"],
         ]), "The toolbar controls were reordered or their groups changed");
       check(arrowLayer.getAttribute("aria-pressed") === "false", "The arrow toggle had the wrong initial state");
       arrowLayer.click();
@@ -186,7 +304,7 @@
       check(view.arrowMode === "bottom" && arrowLayer.getAttribute("aria-pressed") === "false",
         "The canvas menu did not update the toolbar state");
       const markdown = view.toolbar.querySelector(".nmm-markdown-button");
-      check(markdown.textContent === "Markdown" && markdown.querySelector("svg") &&
+      check(markdown.textContent === "← Markdown" && markdown.getAttribute("aria-label") === "Back to Markdown" &&
         !view.collapseAllButton.disabled && view.expandAllButton.disabled, "Toolbar labels or fold state were wrong");
       view.collapseAllButton.click();
       check(view.collapseAllButton.disabled && view.collapseAllButton.getAttribute("aria-pressed") === "true" &&
@@ -497,7 +615,7 @@
         ".nmm.nmm-touch { flex: none; width: min(390px, 100%); height: 620px; }" });
       try {
         await tab.setViewState({ type: "empty", active: true });
-        const { view, read } = await open("mobile editing", "# Root ^root\n\n- Branch ^branch\n  - Existing child ^child\n");
+        const { view, read } = await open("mobile editing", "# Root ^root\n\n- Branch ^branch\n  - Existing child ^child\n- New node ^placeholder\n");
         const button = label => view.toolbar.querySelector('button[aria-label="' + label + '"]');
         const within = (el, frame) => {
           const box = el.getBoundingClientRect();
@@ -505,14 +623,35 @@
           return box.left >= bounds.left && box.right <= bounds.right && box.top >= bounds.top && box.bottom <= bounds.bottom;
         };
         const rootButton = view.toolbar.querySelector(".nmm-markdown-button");
-        check(rootButton.querySelector("svg") && !rootButton.textContent.trim() && rootButton.getAttribute("aria-label") === "Back to Markdown",
-          "Mobile did not use the compact Markdown icon");
+        check(rootButton.textContent === "← M↓" && rootButton.getAttribute("aria-label") === "Back to Markdown",
+          "Mobile did not use the compact Markdown label");
         check(view.selected.has(view.doc.resolve("root")) && within(card(view, "root"), view.canvas),
           "The mobile map did not open on the root");
+        const focusItem = await hold(title(view, "root"), "Focus Node");
+        focusItem.click();
+        await until(() => !view.focusNavigation.hidden, "Phone-width focus did not open");
+        const focusControl = label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]');
+        const firstChild = focusControl("First child");
+        check(firstChild.textContent === "D" && within(firstChild, view.canvas) && within(focusControl("Exit Focus"), view.canvas),
+          "WASD navigation did not fit the phone viewport");
+        const [w, a, s, d] = ["Previous sibling", "Parent", "Next sibling", "First child"]
+          .map(label => focusControl(label).getBoundingClientRect());
+        check(w.y < s.y && Math.abs(w.x - s.x) < 1 &&
+          Math.abs(a.y - s.y) < 1 && Math.abs(d.y - s.y) < 1 && a.x < s.x && s.x < d.x,
+          "WASD did not match the keyboard layout");
+        firstChild.click();
+        check(view.nodeFocus.node.id === "branch" && !document.querySelector(".menu-item"),
+          "D did not move directly to the first child");
+        focusControl("Exit Focus").click();
+        await until(() => getComputedStyle(view.surface).maskImage === "none", "Phone-width focus did not exit");
         view.showNodeInViewport(view.doc.resolve("branch"), false);
         title(view, "branch").click();
         const quickAdds = card(view, "branch").querySelectorAll(".nmm-selected-action:not([hidden])");
+        const fold = card(view, "branch").querySelector(".nmm-hover-fold").getBoundingClientRect();
         check(quickAdds.length === 1 && quickAdds[0].getAttribute("aria-label") === "Add child" &&
+          fold.left - card(view, "branch").getBoundingClientRect().right < 8 &&
+          quickAdds[0].getBoundingClientRect().left - fold.right >= 0 &&
+          quickAdds[0].getBoundingClientRect().left - fold.right < 8 &&
           document.elementFromPoint(...center(quickAdds[0])) === quickAdds[0], "The node does not have one usable add button");
         const controls = ["Undo", "Redo", "Add child", "Add sibling below", "Add sibling above", "More map controls"].map(button);
         check(controls.every(el => Math.abs(el.getBoundingClientRect().top - controls[0].getBoundingClientRect().top) < 1),
@@ -520,9 +659,22 @@
             width: view.toolbar.clientWidth, controls: controls.map(el => [el.getAttribute("aria-label"), el.offsetWidth, el.offsetTop]),
           }));
         const more = button("More map controls");
-        check(!button("Collapse all").getBoundingClientRect().width, "Secondary controls are visible before opening More");
+        const foldButton = button("Collapse all");
+        const searchButton = button("Find nodes");
+        const width = view.contentEl.style.width;
+        view.contentEl.style.width = "390px";
+        check(foldButton.getBoundingClientRect().width === 36 && !searchButton.getBoundingClientRect().width &&
+          Math.abs(foldButton.getBoundingClientRect().top - more.getBoundingClientRect().top) < 1,
+          "At 390px the folding group did not fit on the primary row");
+        more.click();
+        check(searchButton.getBoundingClientRect().top > more.getBoundingClientRect().bottom,
+          "Search did not open below the main toolbar");
+        more.click();
+        view.contentEl.style.width = "330px";
+        check(!foldButton.getBoundingClientRect().width, "Folding should move to More at 330px");
         const canvasTop = view.canvas.getBoundingClientRect().top;
         more.click();
+        view.contentEl.style.width = width;
         check(button("Collapse all").getBoundingClientRect().width > 0 &&
           view.canvas.getBoundingClientRect().top === canvasTop, "More controls did not open as an overlay");
         more.click();
@@ -539,6 +691,8 @@
           previous.value = "Branch " + text;
           const down = touch(button(action), "pointerdown", ...center(button(action)));
           check(down === false && document.activeElement === previous, "Toolbar pointer down blurred the origin editor");
+          previous.blur();
+          touch(button(action), "pointerup", ...center(button(action)));
           button(action).click();
           const input = await until(() => {
             const editor = view.tree.querySelector(".nmm-inline-edit");
@@ -564,6 +718,23 @@
         }
         check(document.activeElement?.matches(".nmm-inline-edit"), "A double tap on text did not open the editor");
         document.activeElement.blur();
+        const placeholder = title(view, "placeholder").querySelector(".nmm-node-text");
+        await until(() => placeholder.textContent.trim() === "New node", "Placeholder did not render");
+        const [x, y] = center(placeholder);
+        const caretRangeFromPoint = document.caretRangeFromPoint;
+        document.caretRangeFromPoint = () => ({ startContainer: placeholder.querySelector("p").firstChild, startOffset: 4 });
+        try {
+          for (let tap = 0; tap < 2; tap++) {
+            touch(placeholder, "pointerdown", x, y);
+            touch(placeholder, "pointerup", x, y);
+          }
+          const input = document.activeElement;
+          check(input?.value === "New node" && input.selectionStart === 0 && input.selectionEnd === input.value.length,
+            "Double tapping a placeholder did not select all its text");
+          input.blur();
+        } finally {
+          document.caretRangeFromPoint = caretRangeFromPoint;
+        }
       } finally {
         win.matchMedia = matchMedia;
         style.remove();

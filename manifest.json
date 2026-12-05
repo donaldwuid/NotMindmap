@@ -1,7 +1,7 @@
 {
   "id": "notmindmap",
   "name": "NotMindmap",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "minAppVersion": "1.15.1",
   "description": "A Markdown mindmap editor for outlining and brainstorming on desktop and mobile. Edit the same note as a mind map with drag-and-drop branches, labeled arrows, summaries, and tables.",
   "author": "donaldwu",

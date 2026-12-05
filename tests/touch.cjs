@@ -44,7 +44,9 @@ function testTouchInput(obsidian) {
       nmmTouchTest.parent = content.parentNode;
       nmmTouchTest.next = content.nextSibling;
       document.body.append(content);
-      Object.assign(content.style, { position: 'fixed', inset: '0', zIndex: '1' });
+      const titlebar = document.querySelector(".titlebar-button-container.mod-right");
+      const top = Math.max(0, titlebar?.getBoundingClientRect().bottom ?? 0);
+      Object.assign(content.style, { position: 'fixed', inset: top + 'px 0 0', zIndex: '1' });
       view.setZoom(.8);
       view.recenter();
       return view.touchUI && view.contentEl.classList.contains('nmm-touch') && innerWidth === 430;
@@ -54,7 +56,13 @@ function testTouchInput(obsidian) {
       element: String(document.elementFromPoint(${start.x}, ${start.y})?.className)})`);
     assert.equal(hit.text, "Start", `The start node is covered at ${JSON.stringify(start)} by ${hit.element}`);
     tap(start);
-    assert.equal(evaluate("nmmTouchTest.view.selected.has(nmmTouchTest.view.doc.resolve('start'))"), true, "The first touch did not select its node");
+    assert.equal(evaluate(`(async () => {
+      for (let i = 0; i < 20; i++) {
+        if (nmmTouchTest.view.selected.has(nmmTouchTest.view.doc.resolve('start'))) return true;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      return false;
+    })()`), true, "The first touch did not select its node");
     hold(start);
     assert.ok(evaluate(`({items:[...document.querySelectorAll('.menu-item')].map(el=>el.textContent.trim()), gesture:nmmTouchTest.view.touchGesture?.held ?? null})`).items.length,
       "No menu after the browser long press");
@@ -98,8 +106,8 @@ function testTouchInput(obsidian) {
     send("touchEnd");
     assert.ok(evaluate("nmmTouchTest.view.reference.headerSize >= 38"), "Touch drag did not resize the outline");
     const close = point("nmmTouchTest.view.reference.panel.querySelector('[aria-label=\"Close preview\"]')");
-    const closeHit = evaluate(`document.elementFromPoint(${close.x}, ${close.y})?.closest('button')?.getAttribute('aria-label') ?? null`);
-    assert.equal(closeHit, "Close preview", "The mobile preview close button is covered");
+    assert.equal(evaluate(`document.elementFromPoint(${close.x}, ${close.y})?.closest('button')?.getAttribute('aria-label') === 'Close preview'`),
+      true, "The mobile preview close button is covered");
     tap(close);
     pause(350);
     assert.equal(evaluate("nmmTouchTest.view.reference.panel.hidden && getComputedStyle(nmmTouchTest.view.toolbar).display !== 'none'"),
