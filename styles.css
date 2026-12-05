@@ -52,7 +52,8 @@
 .nmm-toolbar button[hidden], .nmm-status:empty { display: none; }
 .nmm-boundary-hint { color: var(--text-muted); font-size: var(--font-ui-small); }
 .nmm-toolbar button:not(:disabled):hover { background: var(--background-modifier-hover); }
-.nmm-toolbar .nmm-markdown-button {
+.nmm-toolbar .nmm-markdown-button.nmm-icon-button {
+  padding-inline: 8px;
   background: color-mix(in srgb, var(--nmm-line) 8%, var(--background-primary));
   color: var(--text-normal);
   border: 1px solid color-mix(in srgb, var(--nmm-line) 22%, var(--nmm-border));
@@ -74,11 +75,18 @@
 .nmm-touch .nmm-tool-group { padding-inline-start: 4px; gap: 0; }
 .nmm-touch .nmm-toolbar button { min-width: 44px; height: 44px; }
 .nmm-touch .nmm-touch-hint { font-size: var(--font-ui-small); color: var(--text-muted); }
-.nmm-touch .nmm-touch-edit { display: flex; justify-content: flex-end; gap: 6px; }
-.nmm-touch .nmm-touch-edit button { min-height: 36px; }
-.nmm-touch .nmm-card { max-width: min(550px, 82vw); user-select: none; -webkit-touch-callout: none; }
+.nmm-touch .nmm-markdown-button svg { width: 21px; height: 21px; }
+.nmm-touch .nmm-branch { column-gap: 72px; }
+.nmm-touch .nmm-card { max-width: min(550px, max(136px, calc(100cqw - 100px))); user-select: none; -webkit-touch-callout: none; }
 .nmm-touch :is(input, textarea) { user-select: text; -webkit-touch-callout: default; font-size: max(16px, 1em); }
+.nmm-touch .nmm-card.nmm-selected { z-index: 2; }
+.nmm-touch .nmm-node-actions { width: 70px; height: 32px; padding-inline-start: 3px; pointer-events: none; }
 .nmm-touch .nmm-node-actions button { min-width: 32px; height: 32px; }
+.nmm-touch .nmm-node-actions .nmm-selected-action { position: absolute; left: 36px; top: 0; font-size: 17px; }
+.nmm-touch .nmm-node-actions .nmm-add-before { top: -35px; }
+.nmm-touch .nmm-node-actions .nmm-add-after { top: 35px; }
+.nmm-touch .nmm-card:has(.nmm-inline-edit) .nmm-node-actions { visibility: hidden; }
+.nmm-touch .nmm-title .nmm-inline-edit { font-size: max(16px, 1em); }
 .nmm-touch .nmm-card:not(.nmm-selected) .nmm-hover-fold { visibility: hidden; }
 .nmm-touch .nmm-card.nmm-selected .nmm-image-handle { opacity: 1; width: 28px; height: 28px; }
 .nmm-touch .nmm-table-grip { opacity: 1; width: 24px; height: 24px; }

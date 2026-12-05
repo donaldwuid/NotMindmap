@@ -26,9 +26,9 @@ You can also copy `main.js`, `manifest.json`, and `styles.css` from the GitHub r
 
 ## Usage
 
-Open a Markdown note (or copy [the demo note](Demo.md) into your vault), then run **NotMindmap: Enter mind map mode** from the command palette. Select **← Markdown** in the toolbar to switch back.
+Open a Markdown note (or copy [the demo note](Demo.md) into your vault), then choose **Enter mind map mode** from the note menu or command palette. Use the **Back to Markdown** button in the toolbar to switch back.
 
-On mobile, press and hold a node or the canvas for actions.
+On mobile, tap a node to show its add buttons, double-tap its text to edit, or press and hold for more actions. Tap away to save an edit.
 
 See [development and testing](tests/README.md) to build NotMindmap from a checkout and run its regression tests.
 

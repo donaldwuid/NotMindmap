@@ -74,11 +74,15 @@ function testTouchInput(obsidian) {
       input.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     })()`), true, "The touch edit action did not focus the editor");
-    tap(point("nmmTouchTest.view.canvas.querySelector('.nmm-touch-edit button:last-child')"));
+    const canvasCorner = evaluate(`(() => {
+      const box = nmmTouchTest.view.canvas.getBoundingClientRect();
+      return { x: box.right - 5, y: box.bottom - 5 };
+    })()`);
+    tap(canvasCorner);
     assert.equal(evaluate(`(async () => {
       await nmmTouchTest.view.pending;
       return (await app.vault.read(nmmTouchTest.file)).includes('- Touch edit ^start\\n  Second line');
-    })()`), true, "The mobile Done action did not save the node");
+    })()`), true, "Tapping away did not save the node");
 
     assert.equal(evaluate(`(async () => {
       const { view, file } = nmmTouchTest;
