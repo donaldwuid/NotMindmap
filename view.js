@@ -3849,7 +3849,7 @@ class MindMapView extends FileView {
   }
 }
 
-// Composite an opaque illumination map over the canvas. White preserves the original pixels.
+// Shade the map with black and clear the lit areas to reveal the original pixels.
 class NodeFocusLight {
   constructor(surface, stage, layer) {
     this.surface = surface;
@@ -3857,7 +3857,7 @@ class NodeFocusLight {
     this.layer = layer;
     this.window = surface.ownerDocument.defaultView;
     this.bitmap = layer.createEl("canvas");
-    this.context = this.bitmap.getContext("2d", { alpha: false });
+    this.context = this.bitmap.getContext("2d");
     this.zoom = 1;
     this.ancestors = [];
     this.paths = [];
@@ -3955,15 +3955,12 @@ class NodeFocusLight {
     if (bitmap.width !== width) bitmap.width = width;
     if (bitmap.height !== height) bitmap.height = height;
     context.setTransform(width / surface.width, 0, 0, height / surface.height, 0, 0);
-    const gray = value => {
-      const channel = Math.round(255 * value);
-      return "rgb(" + channel + " " + channel + " " + channel + ")";
-    };
-    context.globalCompositeOperation = "source-over";
-    context.fillStyle = gray(this.ambient);
+    const shade = opacity => "rgb(0 0 0 / " + opacity + ")";
+    context.globalCompositeOperation = "copy";
+    context.fillStyle = shade(1 - this.ambient);
     context.fillRect(0, 0, surface.width, surface.height);
-    // Screen blends overlapping beams and leaves the ambient light unchanged at their edges.
-    context.globalCompositeOperation = "screen";
+    // Each beam removes a fraction of the remaining shade, blending overlaps smoothly.
+    context.globalCompositeOperation = "destination-out";
     const spread = Math.max(48, Math.min(128, Math.min(surface.width, surface.height) * .22));
     const spotlight = (box, reach) => {
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -3975,11 +3972,11 @@ class NodeFocusLight {
       context.translate(x, y);
       context.scale(outerX * FOCUS_BEAM_SCALE, outerY * FOCUS_BEAM_SCALE);
       const beam = context.createRadialGradient(0, 0, inner, 0, 0, 1);
-      beam.addColorStop(0, gray(1));
-      beam.addColorStop(.2, gray(.91));
-      beam.addColorStop(.5, gray(.5));
-      beam.addColorStop(.8, gray(.09));
-      beam.addColorStop(1, gray(0));
+      beam.addColorStop(0, shade(1));
+      beam.addColorStop(.2, shade(.91));
+      beam.addColorStop(.5, shade(.5));
+      beam.addColorStop(.8, shade(.09));
+      beam.addColorStop(1, shade(0));
       context.fillStyle = beam;
       context.fillRect(-1, -1, 2, 2);
       context.restore();
@@ -3990,16 +3987,15 @@ class NodeFocusLight {
     }
     spotlight(target, spread);
     if (this.paths.length) {
-      context.globalCompositeOperation = "lighten";
       const stage = this.stage.getBoundingClientRect();
       context.save();
       context.translate(stage.left - surface.left, stage.top - surface.top);
       context.scale(this.zoom, this.zoom);
       context.lineCap = "round";
       const core = Math.max(2.2, 2 * this.zoom);
-      for (const [width, level] of [[core + 5, .09], [core + 2, .3], [core, 1]]) {
+      for (const [width, opacity] of [[core + 5, .09], [core + 2, (.3 - .09) / (1 - .09)], [core, 1]]) {
         context.lineWidth = width / this.zoom;
-        context.strokeStyle = gray(this.ambient + (1 - this.ambient) * level);
+        context.strokeStyle = shade(opacity);
         for (const path of this.paths) context.stroke(path);
       }
       context.restore();

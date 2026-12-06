@@ -196,11 +196,11 @@
       const lighting = view.focusLight;
       const { layer, bitmap } = lighting;
       const lightStyle = getComputedStyle(layer);
-      check(layer.parentElement === view.canvas && !layer.hidden && lightStyle.mixBlendMode === "multiply" &&
+      check(layer.parentElement === view.canvas && !layer.hidden && lightStyle.mixBlendMode === "normal" &&
         lightStyle.opacity === "1" && lightStyle.pointerEvents === "none" &&
         bitmap.parentElement === layer && getComputedStyle(bitmap).mixBlendMode === "normal" &&
-        lighting.context.getContextAttributes().alpha === false,
-        "The flashlight should multiply through an independent, opaque light layer");
+        lighting.context.getContextAttributes().alpha === true,
+        "The shadow should composite with ordinary transparency");
       const sample = (x, y) => {
         const surface = view.surface.getBoundingClientRect();
         return [...lighting.context.getImageData(Math.floor(x * bitmap.width / surface.width),
@@ -210,14 +210,14 @@
       const beam = lighting.bounds;
       const centerLight = sample(beam.x + beam.width / 2, beam.y + beam.height / 2);
       const cornerLight = sample(view.surface.clientWidth - 2, view.surface.clientHeight - 2);
-      check(centerLight.join(",") === "255,255,255,255" &&
-        cornerLight.join(",") === "26,26,26,255",
-        "The beam should be white at its center and leave 10% opaque ambient light outside it (" + centerLight + " / " + cornerLight + ")");
+      const ambientShade = pixel => pixel.slice(0, 3).every(channel => channel === 0) && Math.abs(pixel[3] - 230) <= 1;
+      check(centerLight.join(",") === "0,0,0,0" && ambientShade(cornerLight),
+        "The beam should expose the original scene and keep 10% ambient brightness outside it (" + centerLight + " / " + cornerLight + ")");
       const farX = view.surface.clientWidth - 2, farY = view.surface.clientHeight - 2;
       lighting.sync();
       lighting.sync();
       check(view.canvas.querySelectorAll(".nmm-focus-light").length === 1 &&
-        sample(farX, farY).join(",") === "26,26,26,255",
+        ambientShade(sample(farX, farY)),
         "Redrawing should reuse one composite layer and keep the same ambient light");
       const surface = view.surface.getBoundingClientRect();
       const ancestorBeam = { getBoundingClientRect: () => ({
@@ -230,15 +230,16 @@
         lighting.paths = [];
         lighting.ancestors = [ancestorBeam];
         lighting.paint(surface, offscreenBeam);
-        const first = sample(95, 85)[0];
+        const first = sample(95, 85)[3];
         lighting.ancestors = [];
         lighting.paint(surface, nextBeam);
-        const second = sample(95, 85)[0];
+        const second = sample(95, 85)[3];
         lighting.ancestors = [ancestorBeam];
         lighting.paint(surface, nextBeam);
-        const overlap = sample(95, 85)[0];
-        check(Math.min(first, second) > 26 && overlap > Math.max(first, second) && overlap < 255,
-          "Overlapping beams should blend above either contribution without clipping");
+        const overlap = sample(95, 85);
+        check(Math.max(first, second) < cornerLight[3] && overlap[3] < Math.min(first, second) &&
+          overlap[3] > 0 && overlap.slice(0, 3).every(channel => channel === 0),
+          "Overlapping beams should smoothly clear more shade without adding color");
       } finally {
         lighting.ancestors = ancestors;
         lighting.paths = paths;
@@ -730,8 +731,13 @@
         await until(() => !view.focusLight.fading, "The phone-width spotlight did not settle");
         check(view.focusNavigation.getBoundingClientRect().bottom <= nativeBar.getBoundingClientRect().top - 11,
           "The focus controls overlap Obsidian’s bottom bar");
-        check(!view.focusLight.layer.hidden && getComputedStyle(view.focusLight.layer).mixBlendMode === "multiply",
-          "The opaque lighting layer was not active at phone width");
+        const { bitmap, context, layer, bounds } = view.focusLight;
+        const surface = view.surface.getBoundingClientRect();
+        const centerX = Math.floor((bounds.x + bounds.width / 2) * bitmap.width / surface.width);
+        const centerY = Math.floor((bounds.y + bounds.height / 2) * bitmap.height / surface.height);
+        check(!layer.hidden && getComputedStyle(layer).mixBlendMode === "normal" &&
+          context.getImageData(centerX, centerY, 1, 1).data.every(channel => channel === 0),
+          "The first phone-width focus entry should expose the theme at the lit node");
         nativeBar.remove();
         const focusControl = label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]');
         const firstChild = focusControl("First child");

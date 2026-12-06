@@ -332,7 +332,6 @@
   height: 100%;
   z-index: 4;
   pointer-events: none;
-  mix-blend-mode: multiply;
 }
 .nmm-focus-light > canvas { display: block; width: 100%; height: 100%; }
 .nmm-focus-nav {
