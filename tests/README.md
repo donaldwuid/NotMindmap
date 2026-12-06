@@ -2,7 +2,7 @@
 
 ## Build from a checkout
 
-Run `node test.cjs` from the repository root with Node.js 24. No package installation is needed. This builds `main.js`, checks its syntax, and runs the source-level Markdown tests without Obsidian. To build only, run `node build.cjs`.
+Run `node test.cjs` from the repository root with Node.js 24. No package installation is needed. This builds `main.js`, checks its syntax, and runs the source-level Markdown tests without Obsidian. To build only, run `node build.cjs`. The build embeds the checked-in MIT-licensed easy-speech 2.4.0 distribution into `main.js` for system voice discovery.
 
 ## Set up a test vault
 

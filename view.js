@@ -3,6 +3,8 @@
 const { FileView, Notice, Plugin, MarkdownRenderer, Component, Modal, SuggestModal, Menu, Platform, parseLinktext, parseYaml, resolveSubpath, addIcon, setIcon } = require("obsidian");
 const { Document, ARROWS, SUMMARIES, cellText, commonAncestor, boundaryComponents } = require("./markdown");
 
+const easySpeech = require("./vendor/easy-speech.cjs");
+
 const VIEW = "notmindmap";
 const REFERENCE_VIEW = "notmindmap-reference";
 const SVG = "http://www.w3.org/2000/svg";
@@ -29,6 +31,15 @@ const markdownReturn = new WeakMap();
 const markdownScroll = new WeakMap();
 let branchClipboard;
 let nextView = 0;
+let speechInitialization;
+let speakingView;
+
+function preloadSystemVoices() {
+  if (!speechInitialization) {
+    speechInitialization = easySpeech.init().catch(() => { speechInitialization = null; });
+  }
+  return speechInitialization;
+}
 
 class MindMapView extends FileView {
   constructor(leaf) {
@@ -232,9 +243,14 @@ class MindMapView extends FileView {
     const owner = this.canvas.ownerDocument;
     this.registerDomEvent(owner, "visibilitychange", () => {
       if (owner.visibilityState === "visible" && this.nodeFocus) this.syncFocusLight();
+      if (owner.visibilityState === "hidden") this.stopFocusSpeech();
     });
     this.registerDomEvent(this.focusLight.bitmap, "contextrestored", () => this.syncFocusLight());
     this.createFocusNavigation();
+    this.focusTextReady = new WeakMap();
+    this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => {
+      if (leaf && leaf !== this.leaf) this.stopFocusSpeech();
+    }));
     const overlay = this.canvas.createDiv("nmm-canvas-tools");
     overlay.addEventListener("pointerdown", event => event.stopPropagation());
     const touchPrompt = overlay.createDiv("nmm-relation-tools");
@@ -478,6 +494,7 @@ class MindMapView extends FileView {
   }
 
   async onUnloadFile() {
+    this.stopFocusSpeech();
     this.closeReference();
     this.cancelBoundaryResize?.();
     this.stopCameraPan();
@@ -516,6 +533,7 @@ class MindMapView extends FileView {
   }
 
   async onClose() {
+    this.stopFocusSpeech();
     this.focusLight.clear();
     this.closeReference();
     this.stopCameraPan();
@@ -1360,6 +1378,7 @@ class MindMapView extends FileView {
     this.closeReference();
     this.nodeFocus = null;
     this.setFocusCard(null);
+    this.stopFocusSpeech();
     // Keep the outgoing opening in screen coordinates while the original layout returns.
     this.focusLight.reveal();
     this.restoreViewState({ ...returnView, collapsed: [...this.collapsed, ...unfolded] });
@@ -1401,10 +1420,97 @@ class MindMapView extends FileView {
     this.stepBack.setAttribute("aria-keyshortcuts", "Shift+Space");
     this.stepForward.setAttribute("aria-keyshortcuts", "Space");
     this.stepForward.classList.add("nmm-focus-forward");
-    const tools = controls.createDiv({ cls: "nmm-focus-group", attr: { role: "group", "aria-label": "Search and exit" } });
+    const tools = controls.createDiv({ cls: "nmm-focus-group", attr: { role: "group", "aria-label": "Read aloud, search, and exit" } });
+    this.focusSpeechButton = this.toolbarIcon(tools, "volume-2", "Read aloud", () => {
+      if (this.focusSpeechEnabled) return this.stopFocusSpeech();
+      this.setFocusSpeechEnabled(true);
+      void this.speakFocusNode();
+    });
+    this.setFocusSpeechEnabled(false);
     this.focusSearch = this.toolbarIcon(tools, "search", "Find nodes", () => this.findNode());
     this.toolbarIcon(tools, "x", "Exit Focus", () => this.exitFocus());
     this.focusOrderLabel = nav.createSpan({ cls: "nmm-focus-order", attr: { role: "status" } });
+  }
+
+  setFocusSpeechEnabled(enabled) {
+    this.focusSpeechEnabled = enabled;
+    this.focusSpeechButton.setAttribute("aria-pressed", String(enabled));
+    setIcon(this.focusSpeechButton, enabled ? "volume-2" : "volume-x");
+  }
+
+  cancelFocusSpeech() {
+    if (speakingView !== this) return;
+    speakingView = null;
+    this.focusSpeechSynthesis?.cancel();
+  }
+
+  stopFocusSpeech() {
+    if (!this.focusSpeechEnabled) return;
+    this.focusSpeechRequest = null;
+    this.setFocusSpeechEnabled(false);
+    this.cancelFocusSpeech();
+  }
+
+  async speakFocusNode() {
+    if (!this.focusSpeechEnabled) return;
+    const node = this.nodeFocus?.node;
+    const request = this.focusSpeechRequest = {};
+    this.cancelFocusSpeech();
+    const owner = this.canvas.ownerDocument.defaultView;
+    const synth = owner.speechSynthesis;
+    const fail = message => {
+      if (this.focusSpeechRequest !== request) return;
+      this.stopFocusSpeech();
+      new Notice(message);
+    };
+    if (!synth || !owner.SpeechSynthesisUtterance) {
+      return fail("System speech is unavailable in this version of Obsidian.");
+    }
+    if (!node || node.tableEnd) return;
+    const content = this.cards.get(node)?.querySelector(".nmm-node-text");
+    if (!content) return;
+    const ready = this.focusTextReady.get(content);
+    if (ready) await ready;
+    if (this.focusSpeechRequest !== request) return;
+    const plain = content.cloneNode(true);
+    for (const ignored of plain.querySelectorAll("pre, code, table, .math, mjx-container, .internal-embed, img, audio, video")) {
+      ignored.replaceWith(" ");
+    }
+    for (const block of plain.querySelectorAll("br, p, li, blockquote, h1, h2, h3, h4, h5, h6")) block.after(" ");
+    const text = plain.textContent.replace(/\s+/g, " ").trim();
+    if (!text || !(node.text || node.detail.some(Boolean))) return;
+    let voices = synth.getVoices();
+    if (!voices.length) {
+      await preloadSystemVoices();
+      if (this.focusSpeechRequest !== request) return;
+      voices = synth.getVoices();
+    }
+    const local = voices.filter(voice => voice.localService === true);
+    const chinese = (text.match(/\p{Script=Han}/gu) || []).length;
+    const english = (text.match(/[a-z]+/gi) || []).length;
+    const language = chinese && chinese >= english ? "zh" : english ? "en" : owner.navigator.language?.split("-")[0];
+    const matches = local.filter(voice => voice.lang.toLowerCase().split(/[-_]/)[0] === language);
+    const voice = matches.find(voice => voice.default) || matches[0] || (language === "zh" || language === "en"
+      ? undefined : local.find(voice => voice.default) || local[0]);
+    if (!voice) return fail("No matching offline system voice is available. Install one in your device settings.");
+    speakingView?.stopFocusSpeech();
+    this.focusSpeechSynthesis = synth;
+    speakingView = this;
+    const utterance = new owner.SpeechSynthesisUtterance(text);
+    utterance.voice = voice;
+    utterance.lang = voice.lang;
+    utterance.onend = () => {
+      if (this.focusSpeechRequest === request && speakingView === this) speakingView = null;
+    };
+    utterance.onerror = event => {
+      if (event.error === "interrupted" || event.error === "canceled") utterance.onend();
+      else fail("Obsidian could not play this offline system voice.");
+    };
+    try {
+      synth.speak(utterance);
+    } catch {
+      fail("Obsidian could not play this offline system voice.");
+    }
   }
 
   focusParent(node) {
@@ -1527,6 +1633,7 @@ class MindMapView extends FileView {
     };
     this.setFocusCard(this.cards.get(node));
     this.focusLight.enter(this.cards.get(node));
+    if (this.canvas.ownerDocument.defaultView.speechSynthesis) void preloadSystemVoices();
     this.cards.get(node).querySelector(".nmm-title").focus({ preventScroll: true });
     this.updateFocusNavigation();
     this.collapseAllButton.disabled = this.expandAllButton.disabled = true;
@@ -1562,6 +1669,7 @@ class MindMapView extends FileView {
     }
     this.updateFocusNavigation();
     this.showNodeInViewport(node, true, duration);
+    void this.speakFocusNode();
   }
 
   setFocusCard(active) {
@@ -1870,6 +1978,7 @@ class MindMapView extends FileView {
       state.returnView.source = doc.source;
       if (!state.node) {
         this.nodeFocus = null;
+        this.stopFocusSpeech();
         this.setFocusCard(null);
         this.focusLight.clear();
         for (const key of unfolded) this.collapsed.add(key);
@@ -2142,12 +2251,17 @@ class MindMapView extends FileView {
     const formatted = [node.text, ...node.detail].join("  \n");
     const embeds = doc.imageEmbeds(node);
     if (node.tableEnd) rendered.setText(node.text);
-    else void this.renderMarkdown(formatted || "Empty node", rendered).then(() => {
-      if (this.doc !== doc || !rendered.isConnected || !embeds.length) return;
-      const images = [...rendered.querySelectorAll("img")];
-      if (images.length !== embeds.length) return;
-      images.forEach((img, index) => this.addImageResizeHandle(img, index, doc, node));
-    });
+    else {
+      const ready = this.renderMarkdown(formatted || "Empty node", rendered);
+      this.focusTextReady.set(rendered, ready);
+      void ready.then(() => {
+        this.focusTextReady.delete(rendered);
+        if (this.doc !== doc || !rendered.isConnected || !embeds.length) return;
+        const images = [...rendered.querySelectorAll("img")];
+        if (images.length !== embeds.length) return;
+        images.forEach((img, index) => this.addImageResizeHandle(img, index, doc, node));
+      });
+    }
     title.addEventListener("pointerdown", event => {
       if (event.pointerType !== "touch" && this.arrowOrigin === node && event.button === 0 && !event.target.closest("input, textarea, a")) {
         event.preventDefault();

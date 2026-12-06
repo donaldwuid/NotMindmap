@@ -372,7 +372,8 @@
   gap: 2px;
 }
 .nmm-focus-group + .nmm-focus-group { padding-inline-start: 4px; border-inline-start: 1px solid var(--nmm-border); }
-.nmm-focus-nav .nmm-focus-forward:not(:disabled) { color: var(--text-accent); }
+.nmm-focus-nav .nmm-focus-forward:not(:disabled),
+.nmm-focus-nav button[aria-label="Read aloud"][aria-pressed="true"] { color: var(--text-accent); }
 .nmm-focus-order { color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .nmm-focus-buttons svg { width: 16px; height: 16px; }
 .nmm-focus-nav button:not(:disabled):hover { background: var(--background-modifier-hover); }

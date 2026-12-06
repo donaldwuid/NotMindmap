@@ -378,6 +378,51 @@
       view.exitFocus();
     },
 
+    async "Read only the active focus node through an offline voice"() {
+      const source = "# Root **text** ^root\n\n- Next [label](https://example.com) ^next\n";
+      const { view, read } = await open("local focus speech", source);
+      await view.enterNodeFocus(view.doc.resolve("root"));
+      const button = view.focusSpeechButton;
+      const owner = button.ownerDocument.defaultView;
+      const descriptor = Object.getOwnPropertyDescriptor(owner, "speechSynthesis");
+      const utteranceDescriptor = Object.getOwnPropertyDescriptor(owner, "SpeechSynthesisUtterance");
+      const local = { lang: "en-US", localService: true };
+      const remote = { lang: "en-US", localService: false, default: true };
+      let voices = [remote, local], canceled = 0;
+      const spoken = [];
+      Object.defineProperty(owner, "speechSynthesis", { configurable: true, value: {
+        getVoices: () => voices,
+        speak: utterance => spoken.push(utterance),
+        cancel: () => { canceled++; },
+      } });
+      Object.defineProperty(owner, "SpeechSynthesisUtterance", { configurable: true, value: class {
+        constructor(text) { this.text = text; }
+      } });
+      try {
+        check(button.getAttribute("aria-pressed") === "false" && !spoken.length, "Read aloud should start off");
+        button.click();
+        await until(() => spoken.length === 1, "The speaker did not read the active node");
+        check(spoken[0].voice === local && spoken[0].text === "Root text", "Speech used a remote voice or read Markdown formatting");
+        view.stepForward.click();
+        await until(() => spoken.length === 2, "Navigating did not read the next node");
+        check(canceled === 1 && spoken[1].text === "Next label", "Navigation did not interrupt speech and read the link label");
+        view.exitFocus();
+        check(canceled === 2 && button.getAttribute("aria-pressed") === "false", "Exiting focus did not stop speech");
+        await view.enterNodeFocus(view.doc.resolve("root"));
+        voices = [remote];
+        button.click();
+        await until(() => button.getAttribute("aria-pressed") === "false", "Missing offline voice did not turn off speech");
+        check(spoken.length === 2 && await read() === source, "Speech used a remote voice or modified Markdown");
+      } finally {
+        view.stopFocusSpeech();
+        if (descriptor) Object.defineProperty(owner, "speechSynthesis", descriptor);
+        else delete owner.speechSynthesis;
+        if (utteranceDescriptor) Object.defineProperty(owner, "SpeechSynthesisUtterance", utteranceDescriptor);
+        else delete owner.SpeechSynthesisUtterance;
+        view.exitFocus();
+      }
+    },
+
     async "Switch arrow layers directly and keep menus scoped"() {
       const source = "---\nmindmap-arrows:\n  - 'start -> end'\n---\n# Root ^root\n\n- Start ^start\n- End ^end\n";
       const { view } = await open("menu scope", source);
