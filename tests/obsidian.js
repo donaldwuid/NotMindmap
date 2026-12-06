@@ -257,16 +257,21 @@
         const mask = view.focusLight;
         const flight = mask.flight;
         check(flight?.duration > 0, "The spotlight did not start moving");
-        // Sample halfway through the flight independently of the renderer frame rate.
+        // Sample normalized travel independently of the renderer frame rate.
         const start = flight.start;
-        flight.start = performance.now() - flight.duration / 2;
-        mask.sync();
+        const sampleTravel = time => {
+          flight.start = performance.now() - flight.duration * time;
+          mask.sync();
+          const stage = view.stage.getBoundingClientRect();
+          const originX = flight.from.x + stage.x - flight.from.stageX;
+          const targetX = card(view, "child").getBoundingClientRect().left - view.surface.getBoundingClientRect().left;
+          return (mask.bounds.x - originX) / (targetX - originX);
+        };
+        const early = sampleTravel(.05), middle = sampleTravel(.5), late = sampleTravel(.95);
         flight.start = start;
-        const stage = view.stage.getBoundingClientRect();
-        const originX = flight.from.x + stage.x - flight.from.stageX;
-        const targetX = card(view, "child").getBoundingClientRect().left - view.surface.getBoundingClientRect().left;
-        check(mask.flight && mask.bounds.x > originX && mask.bounds.x < targetX,
-          "The spotlight skipped its intermediate position");
+        mask.sync();
+        check(early >= 0 && early < .02 && Math.abs(middle - .5) < .05 && late > .98 && late <= 1,
+          "The spotlight should ease from rest and come smoothly to a stop");
       }
       key(title(view, "child"), "ArrowDown");
       check(view.nodeFocus.node.id === "peer" && card(view, "child").inert, "Down did not visit the next sibling");
@@ -367,7 +372,7 @@
         const distance = Math.hypot(peer.x - surface.x + peer.width / 2 - start.x - start.width / 2,
           peer.y - surface.y + peer.height / 2 - start.y - start.height / 2);
         view.visitFocusNode(view.doc.resolve("b1"));
-        check(Math.abs(distance / view.focusLight.flight.duration - (.65 * 4 / 3)) < .02,
+        check(Math.abs(distance / view.focusLight.flight.duration - (.65 * 5 / 3)) < .02,
           "The spotlight's duration was not proportional to travel distance");
       }
       view.exitFocus();
