@@ -403,11 +403,16 @@
         check(button.getAttribute("aria-pressed") === "false" && !spoken.length, "Read aloud should start off");
         await until(() => !view.focusTextReady.has(title(view, "root").querySelector(".nmm-node-text")),
           "The focus text did not finish rendering");
-        button.click();
-        check(spoken.length === 1, "Speech must start directly in the click when text and voices are ready");
+        view.suppressTouchClick = true;
+        touch(button, "pointerdown", ...center(button));
+        button.dispatchEvent(new PointerEvent("click", { pointerType: "touch", bubbles: true, cancelable: true }));
+        check(!view.suppressTouchClick && spoken.length === 1,
+          "A fresh speaker tap should clear the long-press guard and start speech directly");
         check(spoken[0].voice === local && spoken[0].text === "Root text",
           "Speech did not prefer the enhanced offline voice or read Markdown formatting");
+        check(view.focusSpeechStatus.textContent.includes("Starting"), "Speech did not show its startup status");
         spoken[0].onstart();
+        check(view.focusSpeechStatus.textContent.includes(local.name), "Speech did not report the active voice");
         view.stepForward.click();
         await until(() => spoken.length === 2, "Navigating did not read the next node");
         check(canceled === 1 && spoken[1].text === "Next label", "Navigation did not interrupt speech and read the link label");
@@ -417,7 +422,8 @@
         voices = [remote];
         button.click();
         await until(() => button.getAttribute("aria-pressed") === "false", "Missing offline voice did not turn off speech");
-        check(spoken.length === 2 && await read() === source, "Speech used a remote voice or modified Markdown");
+        check(spoken.length === 2 && view.focusSpeechStatus.textContent.includes("offline system voice") &&
+          await read() === source, "Speech used a remote voice, hid the diagnosis, or modified Markdown");
       } finally {
         view.stopFocusSpeech();
         if (descriptor) Object.defineProperty(owner, "speechSynthesis", descriptor);
@@ -1131,6 +1137,29 @@
       check(await read() === "---\n---\n# Root ^root\n\n- Extra ^extra\n- Keep ^keep\n", "Deleting exactly ten nodes did not proceed directly");
     },
 
+    async "Summarize selected branches with their descendants and a single brace"() {
+      const source = "# Root ^root\n\n- A ^a\n  - A1\n    - A2\n- B ^b\n  - B1\n  - B2\n- Outside ^outside\n";
+      const { view, read } = await open("summary branch coverage", source);
+      view.selected = new Set([view.doc.resolve("a"), view.doc.resolve("b")]);
+      view.updateSelection();
+      clickContext(view.canvas, ...center(view.canvas));
+      (await menuItem("Summarize selection")).click();
+      await until(() => view.svg.querySelector(".nmm-bracket"), "The summary brace did not appear");
+      const relation = view.doc.summaries[0];
+      check(relation.members.join(",") === "a,b" && (await read()).includes("  - A1\n    - A2"),
+        "The summary should store only selected branch roots");
+      const leaf = view.doc.nodes.find(node => node.text === "A2");
+      const leafBox = view.box(view.cards.get(leaf));
+      const braces = view.svg.querySelectorAll(".nmm-bracket");
+      const brace = braces[0].getBBox();
+      check(braces.length === 1 && brace.x + brace.width >= leafBox.right + 12 &&
+        !view.svg.querySelector(".nmm-summary-member"), "The brace omitted a descendant or drew extra member lines");
+      const editor = view.canvas.querySelector(".nmm-inline-edit");
+      if (editor) key(editor, "Escape");
+      view.toggleFold(view.doc.resolve("a"));
+      check(view.svg.querySelector(".nmm-bracket") && card(view, relation.target), "Folding a member branch hid the summary");
+    },
+
     async "Select folded descendants with the pill for copy, cut, and summarize"() {
       const source = "# Root ^root\n\n- Branch ^branch\n  - First ^first\n    - Nested ^nested\n  - Second ^second\n- Destination ^destination\n";
       const { view, read } = await open("folded selection", source);
@@ -1303,6 +1332,85 @@
         const contents = child ? lines.map(line => line ? "  " + line : "").join("\n") : branch;
         check((await read()).includes(contents) && card(view, "move").querySelector("table"), "Branch lost content");
       }
+    },
+
+    async "Drag selected branches together as siblings and undo in one step"() {
+      const source = "# Root ^root\n\n- A ^a\n  - A1 ^a1\n- Target ^target\n- B ^b\n";
+      const { view, read } = await open("drag selected branches", source);
+      title(view, "a").click();
+      for (const id of ["a1", "b"]) {
+        title(view, id).dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+      }
+      const dataTransfer = new DataTransfer();
+      const send = (element, type, clientX, clientY) => element.dispatchEvent(new DragEvent(type, {
+        dataTransfer, clientX, clientY, bubbles: true, cancelable: true,
+      }));
+      const grip = title(view, "a1");
+      send(grip, "dragstart", ...center(grip));
+      send(view.canvas, "dragover", ...center(card(view, "b")));
+      check(!view.dropPreview, "A moving branch was offered as a drop target");
+      const target = card(view, "target").getBoundingClientRect();
+      const x = (target.left + target.right) / 2;
+      send(view.canvas, "dragover", x, target.bottom);
+      check(view.dropPreview?.placement === "after" && view.svg.querySelector(".nmm-drop-sibling"),
+        "The selection did not get the sibling drop guide");
+      send(view.canvas, "drop", x, target.bottom);
+      await view.pending;
+      await until(() => [...view.selected].map(node => node.id).join() === "a,b", "Moved roots did not stay selected");
+      check(view.doc.resolve("root").children.map(node => node.id).join() === "target,a,b" &&
+        view.doc.resolve("a1").parent.id === "a" && view.undoStack.length === 1,
+        "The selected branches were reordered, flattened, or saved individually");
+      key(view.canvas, "z", { ctrlKey: true });
+      await view.pending;
+      check(await read() === source, "One undo did not restore the exact Markdown");
+    },
+
+    async "Move selected branches as children through the touch menu"() {
+      const source = "# Root ^root\n\n- A ^a\n- B ^b\n- Target ^target\n";
+      const { view, read } = await open("touch group drag", source);
+      view.touchUI = true;
+      title(view, "a").click();
+      title(view, "b").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+      (await hold(title(view, "a"), "Move selected branches")).click();
+      const [x, y] = center(card(view, "target"));
+      touch(view.canvas, "pointerdown", x - 45, y);
+      touch(view.canvas, "pointermove", x, y);
+      check(view.dropPreview?.placement === "child", "Touch selection did not get a child drop guide");
+      touch(view.canvas, "pointerup", x, y);
+      await view.pending;
+      check((await read()).includes("- Target ^target\n  - A ^a\n  - B ^b") &&
+        view.undoStack.length === 1 && view.touchCancel.hidden, "Touch drop did not move both branches in one edit");
+    },
+
+    async "Return a desktop drag to its original node or cancel with Escape"() {
+      const source = "# Root ^root\n\n- Move ^move\n- Target ^target\n";
+      const { view, read } = await open("return desktop drag", source);
+      const grip = title(view, "move");
+      const origin = card(view, "move");
+      const target = card(view, "target");
+      const bounds = origin.getBoundingClientRect();
+      const returnPoint = [bounds.right + 2, (bounds.top + bounds.bottom) / 2];
+      const undoCount = view.undoStack.length;
+      const dataTransfer = new DataTransfer();
+      const send = (element, type, [clientX, clientY]) => element.dispatchEvent(new DragEvent(type, {
+        dataTransfer, clientX, clientY, bubbles: true, cancelable: true,
+      }));
+      send(grip, "dragstart", center(grip));
+      send(view.canvas, "dragover", center(target));
+      check(view.dropPreview?.placement === "child" && !origin.classList.contains("nmm-drop-return"), "A normal target did not show a child drop");
+      send(view.canvas, "dragover", returnPoint);
+      check(view.dropPreview?.placement === "return" && origin.classList.contains("nmm-drop-return") &&
+        !view.svg.querySelector(".nmm-drop-guide"),
+        "Returning near the source did not replace the drop guide with a cancellation hint");
+      send(view.canvas, "drop", returnPoint);
+      check(!origin.classList.contains("nmm-drop-return") && !view.moving, "Drop left the dashed outline or a drag active");
+      send(grip, "dragstart", center(grip));
+      send(view.canvas, "dragover", center(target));
+      key(grip, "Escape");
+      send(view.canvas, "drop", center(target));
+      await view.pending;
+      check(!view.moving && !view.svg.querySelector(".nmm-drop-guide") &&
+        view.undoStack.length === undoCount && await read() === source, "A canceled drag changed Markdown or edit history");
     },
 
     async "Show a sibling guide and drop a list branch beside a demo-style heading"() {

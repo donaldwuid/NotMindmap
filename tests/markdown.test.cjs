@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { Document, boundaryComponents } = require("../markdown");
+const { Document, boundaryComponents, selectionRoots } = require("../markdown");
 const plain = source => new Document(source, JSON.parse);
 
 test("turn prose into a list item only when adding its first child", () => {
@@ -27,6 +27,35 @@ test("merge selected siblings and split descendants under unrelated parents", ()
   assert.deepEqual(boundaryComponents([other, child, right, left]), [[left, child, right, other]]);
   assert.deepEqual(boundaryComponents([root, child, other]), [[root], [child], [other]]);
   assert.deepEqual(boundaryComponents(doc.nodes), [doc.nodes]);
+});
+
+test("move multiple branches in document order without adding block IDs", () => {
+  const source = "# Root\n\n- A\n  - A1\n- Target\n  - Existing\n- B\n  - B1\n";
+  for (const [placement, expected] of [
+    ["before", ["A", "B", "Target"]],
+    ["after", ["Target", "A", "B"]],
+    ["child", ["Target"]],
+  ]) {
+    const doc = plain(source);
+    const [root, a, a1, target, existing, b] = doc.nodes;
+    const lines = doc.moveSelection(selectionRoots([b, a1, a]), target, placement);
+    const saved = plain(doc.result());
+    assert.deepEqual(saved.roots[0].children.map(node => node.text), expected);
+    const moved = lines.map(line => saved.nodes.find(node => node.line === line));
+    assert.deepEqual(moved.map(node => [node.text, node.children[0].text]), [["A", "A1"], ["B", "B1"]]);
+    const savedTarget = saved.nodes.find(node => node.text === target.text);
+    assert.deepEqual(savedTarget.children.map(node => node.text),
+      placement === "child" ? ["A", "B", existing.text] : [existing.text]);
+    assert.doesNotMatch(saved.source, /\^nmm-/);
+  }
+});
+
+test("discard a multi-branch move if a later branch cannot be dropped", () => {
+  const source = "# A\n\n## Target\n\n# B\n";
+  const doc = plain(source);
+  const [a, target, b] = doc.nodes;
+  assert.throws(() => doc.moveSelection([a, b], target, "child"), /own branch/);
+  assert.equal(doc.result(), source);
 });
 
 test("preserve existing block IDs and use nmm for new references", () => {

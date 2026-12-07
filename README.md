@@ -11,12 +11,12 @@ Along with smooth everyday mind map editing, here’s what stands out.
 ## Standout features
 
 - **Focus and navigation.** Isolate a branch or read with a moving spotlight. The active node, its ancestors, and the branches that connect them stay lit. Click any lit ancestor to return to that level. Read breadth-first or depth-first, search for a node, and step back or forward through your visits. On devices with a compatible offline system voice, turn on Read aloud to hear the current node as you navigate.
-- **Summaries.** Capture the takeaway from a branch or selection. A branch summary stays visible when the branch is folded.
+- **Summaries.** Capture the takeaway from one or more branches, including their descendants. A branch summary stays visible when the branch is folded.
 - **Labeled cross-links.** Explain how ideas in separate branches relate while keeping each idea in its place in the Markdown hierarchy.
 - **Boundaries.** Group related nodes and label what they have in common. The boundary follows its member nodes as the map lays them out.
 - **Reference previews.** Read a linked note or passage beside the map, with a table of contents for navigating the reference.
 - **Editable tables.** Compare values while keeping the header and first column in view. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown.
-- **Desktop and mobile.** Use keyboard shortcuts and drag-and-drop on desktop, or touch gestures and long-press menus on mobile.
+- **Desktop and mobile.** Use keyboard shortcuts and drag-and-drop on desktop, or touch gestures and long-press menus on mobile. Move selected branches together to reorganize related ideas in one edit.
 
 ## Installation
 

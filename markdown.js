@@ -798,6 +798,50 @@ class Document {
     return end;
   }
 
+  moveSelection(roots, target, placement) {
+    if (roots.length === 1) return [this.move(roots[0], target, placement)];
+    if (this.edits.length) throw new Error("Move branches in a fresh Markdown draft.");
+    const order = placement === "before" ? roots : [...roots].reverse();
+    let draft = new Document(this.source, this.parseYaml);
+    const byLine = new Map(draft.nodes.map(node => [node.line, node]));
+    let currentTarget = byLine.get(target.line);
+    const tracked = new Map(roots.map(node => [node, byLine.get(node.line)]));
+    for (const root of order) {
+      const moving = tracked.get(root);
+      const resultLine = draft.move(moving, currentTarget, placement);
+      const next = new Document(draft.result(), this.parseYaml);
+      const moved = next.nodes.find(node => node.line === resultLine);
+      // Single-branch validation guarantees the rest of the tree retains its structure.
+      const follow = new Map([[moving, moved]]);
+      const pairs = [[draft.roots, next.roots]];
+      while (pairs.length) {
+        const [before, after] = pairs.pop();
+        const remaining = after.filter(node => node !== moved);
+        let index = 0;
+        for (const prior of before) {
+          if (prior === moving) continue;
+          const current = remaining[index++];
+          follow.set(prior, current);
+          pairs.push([prior.children, current.children]);
+        }
+      }
+      for (const [original, node] of tracked) tracked.set(original, follow.get(node));
+      currentTarget = follow.get(currentTarget);
+      draft = next;
+    }
+    const moved = roots.map(node => tracked.get(node));
+    const parent = placement === "child" ? currentTarget : currentTarget.parent;
+    const siblings = parent?.children || draft.roots;
+    const first = siblings.indexOf(moved[0]);
+    if (first < 0 || moved.some((node, index) => siblings[first + index] !== node) ||
+        (placement === "before" && siblings[first + moved.length] !== currentTarget) ||
+        (placement === "after" && siblings[first - 1] !== currentTarget)) {
+      throw new Error("This drop cannot keep the selected branches together in Markdown.");
+    }
+    this.replaceWith(draft.source);
+    return moved.map(node => node.line);
+  }
+
   move(node, target, placement = "child") {
     for (let parent = target; parent; parent = parent.parent) {
       if (parent === node) throw new Error("A node cannot be moved into its own branch.");
@@ -935,6 +979,16 @@ function cellText(value) {
     slashes + (slashes.length % 2 === 0 ? "\\|" : "|")).trim();
 }
 
+function selectionRoots(nodes) {
+  const selected = new Set(nodes);
+  return [...selected].filter(node => {
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (selected.has(parent)) return false;
+    }
+    return true;
+  }).sort((a, b) => a.line - b.line);
+}
+
 function commonAncestor(nodes) {
   if (!nodes.length) return;
   const ancestors = node => {
@@ -966,4 +1020,4 @@ function boundaryComponents(nodes) {
   return [...components.values()];
 }
 
-module.exports = { Document, ARROWS, SUMMARIES, BOUNDARIES, cellText, commonAncestor, boundaryComponents };
+module.exports = { Document, ARROWS, SUMMARIES, BOUNDARIES, cellText, commonAncestor, boundaryComponents, selectionRoots };
