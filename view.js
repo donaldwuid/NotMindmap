@@ -1439,6 +1439,7 @@ class MindMapView extends FileView {
   }
 
   cancelFocusSpeech() {
+    clearTimeout(this.focusSpeechStartTimer);
     if (speakingView !== this) return;
     speakingView = null;
     this.focusSpeechSynthesis?.cancel();
@@ -1470,7 +1471,11 @@ class MindMapView extends FileView {
     const content = this.cards.get(node)?.querySelector(".nmm-node-text");
     if (!content) return;
     const ready = this.focusTextReady.get(content);
-    if (ready) await ready;
+    if (ready) {
+      // WebKit needs the first speak() call in the user gesture.
+      if (Platform.isIos) return fail("This node is still loading. Tap Read aloud again.");
+      await ready;
+    }
     if (this.focusSpeechRequest !== request) return;
     const plain = content.cloneNode(true);
     for (const ignored of plain.querySelectorAll("pre, code, table, .math, mjx-container, .internal-embed, img, audio, video")) {
@@ -1481,7 +1486,9 @@ class MindMapView extends FileView {
     if (!text || !(node.text || node.detail.some(Boolean))) return;
     let voices = synth.getVoices();
     if (!voices.length) {
-      await preloadSystemVoices();
+      const loading = preloadSystemVoices();
+      if (Platform.isIos) return fail("System voices are still loading or unavailable. Check your device voice settings and try again.");
+      await loading;
       if (this.focusSpeechRequest !== request) return;
       voices = synth.getVoices();
     }
@@ -1490,8 +1497,14 @@ class MindMapView extends FileView {
     const english = (text.match(/[a-z]+/gi) || []).length;
     const language = chinese && chinese >= english ? "zh" : english ? "en" : owner.navigator.language?.split("-")[0];
     const matches = local.filter(voice => voice.lang.toLowerCase().split(/[-_]/)[0] === language);
-    const voice = matches.find(voice => voice.default) || matches[0] || (language === "zh" || language === "en"
-      ? undefined : local.find(voice => voice.default) || local[0]);
+    const candidates = language === "zh" || language === "en" || matches.length ? matches : local;
+    const quality = voice => {
+      const label = voice.name || "";
+      if (/\b(natural|premium|neural)\b/i.test(label)) return 3;
+      if (/\b(enhanced|high quality)\b/i.test(label)) return 2;
+      return voice.default ? 1 : 0;
+    };
+    const voice = candidates.sort((a, b) => quality(b) - quality(a))[0];
     if (!voice) return fail("No matching offline system voice is available. Install one in your device settings.");
     speakingView?.stopFocusSpeech();
     this.focusSpeechSynthesis = synth;
@@ -1499,13 +1512,22 @@ class MindMapView extends FileView {
     const utterance = new owner.SpeechSynthesisUtterance(text);
     utterance.voice = voice;
     utterance.lang = voice.lang;
+    const clearStartTimer = () => {
+      if (this.focusSpeechRequest === request) clearTimeout(this.focusSpeechStartTimer);
+    };
+    utterance.onstart = clearStartTimer;
     utterance.onend = () => {
+      clearStartTimer();
       if (this.focusSpeechRequest === request && speakingView === this) speakingView = null;
     };
     utterance.onerror = event => {
       if (event.error === "interrupted" || event.error === "canceled") utterance.onend();
-      else fail("Obsidian could not play this offline system voice.");
+      else if (event.error === "not-allowed") fail("Obsidian needs a tap to start speech. Tap Read aloud again.");
+      else fail("Obsidian could not play this offline system voice" + (event.error ? " (" + event.error + ")." : "."));
     };
+    this.focusSpeechStartTimer = setTimeout(() => {
+      fail("System speech did not start. Check the device voice settings and tap Read aloud again.");
+    }, 5000);
     try {
       synth.speak(utterance);
     } catch {

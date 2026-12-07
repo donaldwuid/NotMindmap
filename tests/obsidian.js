@@ -386,9 +386,10 @@
       const owner = button.ownerDocument.defaultView;
       const descriptor = Object.getOwnPropertyDescriptor(owner, "speechSynthesis");
       const utteranceDescriptor = Object.getOwnPropertyDescriptor(owner, "SpeechSynthesisUtterance");
-      const local = { lang: "en-US", localService: true };
-      const remote = { lang: "en-US", localService: false, default: true };
-      let voices = [remote, local], canceled = 0;
+      const local = { name: "Offline (Enhanced)", lang: "en-US", localService: true };
+      const standard = { name: "Standard", lang: "en-US", localService: true, default: true };
+      const remote = { name: "Remote (Natural)", lang: "en-US", localService: false, default: true };
+      let voices = [remote, standard, local], canceled = 0;
       const spoken = [];
       Object.defineProperty(owner, "speechSynthesis", { configurable: true, value: {
         getVoices: () => voices,
@@ -400,9 +401,13 @@
       } });
       try {
         check(button.getAttribute("aria-pressed") === "false" && !spoken.length, "Read aloud should start off");
+        await until(() => !view.focusTextReady.has(title(view, "root").querySelector(".nmm-node-text")),
+          "The focus text did not finish rendering");
         button.click();
-        await until(() => spoken.length === 1, "The speaker did not read the active node");
-        check(spoken[0].voice === local && spoken[0].text === "Root text", "Speech used a remote voice or read Markdown formatting");
+        check(spoken.length === 1, "Speech must start directly in the click when text and voices are ready");
+        check(spoken[0].voice === local && spoken[0].text === "Root text",
+          "Speech did not prefer the enhanced offline voice or read Markdown formatting");
+        spoken[0].onstart();
         view.stepForward.click();
         await until(() => spoken.length === 2, "Navigating did not read the next node");
         check(canceled === 1 && spoken[1].text === "Next label", "Navigation did not interrupt speech and read the link label");
