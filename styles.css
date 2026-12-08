@@ -60,7 +60,7 @@
 }
 .nmm-touch .nmm-toolbar .nmm-more-tools { display: inline-flex; }
 .nmm-touch .nmm-extra-tools:not(.nmm-extra-open) { display: none; }
-@container (min-width: 375px) {
+@container (min-width: 390px) {
   .nmm-touch .nmm-toolbar .nmm-extra-tools { display: contents; }
   .nmm-touch .nmm-toolbar .nmm-extra-tools:not(.nmm-extra-open) > .nmm-secondary-tools { display: none; }
   .nmm-touch .nmm-toolbar .nmm-extra-open > .nmm-secondary-tools { --nmm-overlay-position: absolute; }
@@ -86,7 +86,7 @@
   background: var(--background-primary);
   box-shadow: var(--shadow-s);
 }
-@container (max-width: 374px) {
+@container (max-width: 389px) {
   .nmm-touch .nmm-extra-open > .nmm-secondary-tools { padding: 0; border: 0; box-shadow: none; }
 }
 @container (max-width: 459px) {
@@ -115,6 +115,23 @@
   background: color-mix(in srgb, var(--nmm-line) 15%, var(--background-primary));
 }
 .nmm-toolbar .nmm-icon-button { padding: 0; }
+.nmm-expand-controls {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  background: var(--background-secondary);
+}
+.nmm-toolbar .nmm-expand-controls button:first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.nmm-toolbar .nmm-expand-controls button:last-child {
+  min-width: 22px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start: 1px solid var(--nmm-border);
+}
+.nmm-touch .nmm-toolbar .nmm-expand-controls button:last-child { min-width: 28px; }
 .nmm-toolbar button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--nmm-arrow) 14%, var(--background-primary));
   color: var(--nmm-arrow);
@@ -123,6 +140,7 @@
 .nmm-toolbar-icon { display: inline-flex; }
 .nmm-touch-hint:empty { display: none; }
 .nmm-touch .nmm-toolbar { padding: 3px 4px; gap: 2px; }
+.nmm-touch .nmm-toolbar .nmm-markdown-button { padding-inline: 4px; }
 .nmm-touch .nmm-tool-group { padding-inline-start: 2px; gap: 0; }
 .nmm-touch .nmm-toolbar button { min-width: 36px; height: 36px; }
 .nmm-touch .nmm-touch-hint { font-size: var(--font-ui-small); color: var(--text-muted); }

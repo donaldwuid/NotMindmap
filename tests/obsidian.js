@@ -444,7 +444,7 @@
         .map(group => [...group.querySelectorAll("button:not([hidden])")].map(button => button.getAttribute("aria-label")));
       check(view.toolbar.firstElementChild.matches(".nmm-markdown-button") &&
         JSON.stringify(groups.slice(0, 8)) === JSON.stringify([
-          ["Undo", "Redo"], ["Add child", "Add sibling below", "Add sibling above"], ["Collapse all", "Expand all"],
+          ["Undo", "Redo"], ["Add child", "Add sibling below", "Add sibling above"], ["Collapse all", "Expand all", "Expand to level…"],
           ["Find nodes"], [arrowLayer.getAttribute("aria-label")],
           ["Focus"], ["Recenter map"], ["Zoom out", "Reset zoom", "Zoom in"],
         ]), "The toolbar controls were reordered or their groups changed");
@@ -833,10 +833,13 @@
           }));
         const more = button("More map controls");
         const foldButton = button("Collapse all");
+        const levelButton = button("Expand to level…");
         const searchButton = button("Find nodes");
         const width = view.contentEl.style.width;
         view.contentEl.style.width = "390px";
         check(foldButton.getBoundingClientRect().width === 36 && !searchButton.getBoundingClientRect().width &&
+          levelButton.getBoundingClientRect().width === 28 &&
+          Math.abs(levelButton.getBoundingClientRect().top - more.getBoundingClientRect().top) < 1 &&
           Math.abs(foldButton.getBoundingClientRect().top - more.getBoundingClientRect().top) < 1,
           "At 390px the folding group did not fit on the primary row");
         more.click();
@@ -1797,6 +1800,71 @@
       check(visible("Leaf") && visible("Detail") && !view.canvas.querySelector(".nmm-fold") &&
         view.svg.querySelector(".nmm-arrow-hit"), "Expanding all did not restore all branches and the weak arrow");
       check(await read() === source, "Bulk folding changed Markdown");
+    },
+
+    async "Recover the map after folding or an external edit leaves the viewport empty"() {
+      const source = "# Root ^root\n\n- Branch ^branch\n  - Leaf ^leaf\n";
+      const { view, read, file } = await open("recover viewport", source);
+      const intersects = id => {
+        const rect = card(view, id)?.getBoundingClientRect();
+        const canvas = view.canvas.getBoundingClientRect();
+        return rect && rect.left < canvas.right && rect.right > canvas.left &&
+          rect.top < canvas.bottom && rect.bottom > canvas.top;
+      };
+      const showAtLeftEdge = id => {
+        view.stopCameraPan();
+        view.cameraAnchor = null;
+        const canvas = view.canvas.getBoundingClientRect();
+        const rect = card(view, id).getBoundingClientRect();
+        view.pan.x += canvas.left + 8 - rect.left;
+        view.applyCamera();
+      };
+
+      const zoom = view.zoom;
+      showAtLeftEdge("leaf");
+      check(intersects("leaf") && !intersects("root"), "The fixture did not pan away from the root");
+      title(view, "leaf").focus({ preventScroll: true });
+      view.collapseAllButton.click();
+      await until(() => !view.cameraPan && intersects("root"), "Collapse all left the map offscreen");
+      check(!card(view, "leaf") && view.zoom === zoom && await read() === source,
+        "Recovery changed the fold, zoom, or Markdown");
+
+      const rootPosition = card(view, "root").getBoundingClientRect();
+      view.expandAllButton.click();
+      const expandedPosition = card(view, "root").getBoundingClientRect();
+      check(!view.cameraPan && Math.abs(rootPosition.left - expandedPosition.left) < 1 &&
+        Math.abs(rootPosition.top - expandedPosition.top) < 1, "Expanding a visible map displaced its anchor");
+
+      showAtLeftEdge("leaf");
+      title(view, "leaf").focus({ preventScroll: true });
+      await vault.modify(file, "# Root ^root\n");
+      await until(() => !card(view, "leaf") && !view.cameraPan && intersects("root"),
+        "Removing the last visible node left the map offscreen");
+    },
+
+    async "Expand to a chosen level from the toolbar and canvas menu"() {
+      const source = "# Root\n\n" + Array.from({ length: 6 }, (_, index) =>
+        "  ".repeat(index) + "- Level " + (index + 2) + " ^depth-" + (index + 2)).join("\n") + "\n";
+      const { view, read } = await open("expand to level", source);
+      const choose = async level => {
+        const option = await menuItem("Level " + level);
+        const options = [...option.closest(".menu").querySelectorAll(".menu-item")].map(item => item.textContent.trim());
+        check(JSON.stringify(options) === JSON.stringify(["Level 1", "Level 2", "Level 3", "Level 4", "Level 5", "Level 6"]),
+          "The level menu did not offer levels 1 through 6");
+        option.click();
+      };
+
+      view.expandLevelButton.click();
+      await choose(3);
+      check(card(view, "depth-3")?.querySelector(".nmm-fold") && !card(view, "depth-4"),
+        "Choosing level 3 should fold level 3 and hide its descendants");
+      clickContext(view.canvas, ...center(view.canvas));
+      (await menuItem("Expand to level…")).click();
+      await choose(6);
+      check(card(view, "depth-6")?.querySelector(".nmm-fold") && !card(view, "depth-7"),
+        "Choosing level 6 should expand the earlier folds and stop at level 6");
+      view.expandAllButton.click();
+      check(card(view, "depth-7") && await read() === source, "Expand All should still open every level without editing Markdown");
     },
 
     async "Drag either weak arrow endpoint and cancel by dropping on the canvas"() {

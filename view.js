@@ -127,8 +127,12 @@ class MindMapView extends FileView {
     extraToggle.setAttribute("aria-expanded", "false");
     const extra = this.toolbar.createDiv("nmm-extra-tools");
     const folding = extra.createDiv({ cls: "nmm-tool-group", attr: { role: "group", "aria-label": "Folding" } });
-    this.collapseAllButton = this.toolbarIcon(folding, "chevrons-down-up", "Collapse all", () => this.setAllFolds(true));
-    this.expandAllButton = this.toolbarIcon(folding, "chevrons-up-down", "Expand all", () => this.setAllFolds(false));
+    this.collapseAllButton = this.toolbarIcon(folding, "chevrons-down-up", "Collapse all", () => this.setFoldDepth(1));
+    const expand = folding.createDiv("nmm-expand-controls");
+    this.expandAllButton = this.toolbarIcon(expand, "chevrons-up-down", "Expand all", () => this.setFoldDepth(Infinity));
+    this.expandLevelButton = this.toolbarIcon(expand, "chevron-down", "Expand to level…", () =>
+      this.showMenuAtButton(this.expandLevelMenu(), this.expandLevelButton));
+    this.expandLevelButton.setAttribute("aria-haspopup", "menu");
     this.toolbar.insertBefore(extra, extraToggle);
     const secondary = extra.createDiv("nmm-secondary-tools");
 
@@ -412,6 +416,9 @@ class MindMapView extends FileView {
       if (this.initialRootPending) this.placeInitialRoot();
       if (this.nodeFocus && entries.some(entry => entry.target === this.canvas)) {
         this.showNodeInViewport(this.nodeFocus.node, false);
+      } else if (this.doc && !this.cameraPan && !this.touchPoints.size && !this.cancelCanvasGesture && !this.moving) {
+        this.applyCamera();
+        this.recoverMapInViewport();
       }
       this.requestDraw();
     });
@@ -610,9 +617,11 @@ class MindMapView extends FileView {
     if (this.branchReturn) this.branchReturn.searchReturn = restore(saved.branchReturn.searchReturn);
     this.searchReturn = restore(saved.searchReturn);
     this.markdownView = restore(saved.view);
-    this.restoreView("markdownView");
+    this.restoreView("markdownView", false);
     this.initialRootPending = false;
-    this.revealNode(atCursor() || remap(saved.node), true);
+    const node = atCursor() || remap(saved.node);
+    if (node) this.revealNode(node, true);
+    else this.recoverMapInViewport();
   }
 
   startTouch(event) {
@@ -952,8 +961,10 @@ class MindMapView extends FileView {
   addViewItems(menu, zoomAnchor, touch) {
     if (touch && !this.boundaryDraft) menu.addItem(item => item.setTitle(this.touchMode === "select" ? "Finish selecting" : "Select multiple nodes")
       .onClick(() => this.toggleTouchSelection()));
-    menu.addItem(item => item.setTitle("Collapse all").setIcon("chevrons-down-up").onClick(() => this.setAllFolds(true)));
-    menu.addItem(item => item.setTitle("Expand all").setIcon("chevrons-up-down").onClick(() => this.setAllFolds(false)));
+    menu.addItem(item => item.setTitle("Collapse all").setIcon("chevrons-down-up").onClick(() => this.setFoldDepth(1)));
+    menu.addItem(item => item.setTitle("Expand all").setIcon("chevrons-up-down").onClick(() => this.setFoldDepth(Infinity)));
+    menu.addItem(item => item.setTitle("Expand to level…").setIcon("layers").setDisabled(!this.foldableNodes().length)
+      .onClick(() => this.showMapMenu(this.expandLevelMenu(), zoomAnchor, touch)));
     menu.addSeparator();
     this.addArrowModeItems(menu);
     if (this.branchReturn || (!this.boundaryDraft && this.doc?.roots.length && !this.selected.size)) this.addFocusItems(menu);
@@ -973,6 +984,14 @@ class MindMapView extends FileView {
   showMenuAtButton(menu, button) {
     const rect = button.getBoundingClientRect();
     menu.showAtPosition({ x: rect.left, y: rect.bottom });
+  }
+
+  expandLevelMenu() {
+    const menu = new Menu();
+    for (let level = 1; level <= 6; level++) {
+      menu.addItem(item => item.setTitle("Level " + level).onClick(() => this.setFoldDepth(level)));
+    }
+    return menu;
   }
 
   addArrowModeItems(menu) {
@@ -1338,15 +1357,15 @@ class MindMapView extends FileView {
       selected: [...this.selected].map(node => node.id ?? node.line) };
   }
 
-  restoreView(slot) {
+  restoreView(slot, recover = true) {
     const saved = this[slot];
     if (!saved || !this.doc) return;
     this[slot] = null;
     if (slot === "branchReturn") this.searchReturn = saved.searchReturn ?? null;
-    this.restoreViewState(saved);
+    this.restoreViewState(saved, recover);
   }
 
-  restoreViewState(saved) {
+  restoreViewState(saved, recover = true) {
     this.stopCameraPan();
     this.cameraAnchor = null;
     const valid = key => typeof key === "string" || saved.source === this.doc.source;
@@ -1357,7 +1376,7 @@ class MindMapView extends FileView {
     this.pan = saved.pan;
     this.zoomButton.setText(Math.round(this.zoom * 100) + "%");
     this.updateSearchBack();
-    this.render(this.doc, false);
+    this.render(this.doc, { preservePosition: false, recover });
   }
 
   focusBranch(node) {
@@ -1369,7 +1388,7 @@ class MindMapView extends FileView {
     this.branchFocus = node;
     this.cameraAnchor = null;
     this.collapsed.delete(node.id ?? node.line);
-    this.render(this.doc, false);
+    this.render(this.doc, { preservePosition: false, recover: false });
     this.recenter();
     this.focusNode(node);
   }
@@ -1400,7 +1419,8 @@ class MindMapView extends FileView {
     this.stopFocusSpeech();
     // Keep the outgoing opening in screen coordinates while the original layout returns.
     this.focusLight.reveal();
-    this.restoreViewState({ ...returnView, collapsed: [...this.collapsed, ...unfolded] });
+    this.restoreViewState({ ...returnView, collapsed: [...this.collapsed, ...unfolded] }, false);
+    this.recoverMapInViewport(undefined, false);
     if (!unfolded.size && this.zoom === returnView.zoom) {
       const target = { ...this.pan };
       this.pan = from;
@@ -1700,7 +1720,7 @@ class MindMapView extends FileView {
     if (this.canvas.ownerDocument.defaultView.speechSynthesis) void preloadSystemVoices();
     this.cards.get(node).querySelector(".nmm-title").focus({ preventScroll: true });
     this.updateFocusNavigation();
-    this.collapseAllButton.disabled = this.expandAllButton.disabled = true;
+    this.collapseAllButton.disabled = this.expandAllButton.disabled = this.expandLevelButton.disabled = true;
     this.updateArrowHighlights();
     this.showNodeInViewport(node, true, 0);
   }
@@ -1722,7 +1742,7 @@ class MindMapView extends FileView {
     if (!this.cards.has(node)) {
       const position = previous?.getBoundingClientRect();
       this.unfoldPathTo(node, state.unfolded);
-      this.render(this.doc, false);
+      this.render(this.doc, { preservePosition: false, recover: false });
       this.keepPosition(prior, position);
     }
     const card = this.cards.get(node);
@@ -1823,10 +1843,10 @@ class MindMapView extends FileView {
     this.cameraAnchor = null;
     if (!this.cards.has(node)) {
       this.unfoldPathTo(node);
-      this.render(this.doc, false);
+      this.render(this.doc, { preservePosition: false, recover: false });
       if (!this.cards.has(node) && this.branchFocus) {
         this.branchFocus = null;
-        this.render(this.doc, false);
+        this.render(this.doc, { preservePosition: false, recover: false });
       }
     }
     const card = this.cards.get(node);
@@ -1843,19 +1863,62 @@ class MindMapView extends FileView {
     this.highlightNode(node);
   }
 
+  viewportFrame(canvas) {
+    const viewport = this.touchUI && this.canvas.ownerDocument.defaultView.visualViewport;
+    return {
+      left: Math.max(canvas.left, viewport?.offsetLeft ?? canvas.left),
+      top: Math.max(canvas.top, viewport?.offsetTop ?? canvas.top),
+      right: Math.min(canvas.right, viewport ? viewport.offsetLeft + viewport.width : canvas.right),
+      bottom: Math.min(canvas.bottom, viewport ? viewport.offsetTop + viewport.height : canvas.bottom),
+    };
+  }
+
+  recoverMapInViewport(preferred, animate = true) {
+    const frame = this.viewportFrame(this.canvas.getBoundingClientRect());
+    if (frame.left >= frame.right || frame.top >= frame.bottom) return;
+    const visible = card => {
+      if (!card?.isConnected) return false;
+      const box = card.getBoundingClientRect();
+      return Math.min(box.right, frame.right) > Math.max(box.left, frame.left) &&
+        Math.min(box.bottom, frame.bottom) > Math.max(box.top, frame.top);
+    };
+
+    if (this.nodeFocus) {
+      const node = this.nodeFocus.node;
+      if (!visible(this.cards.get(node))) this.showNodeInViewport(node, animate);
+      return;
+    }
+    for (const card of this.cards.values()) {
+      if (visible(card)) return;
+    }
+    if (!this.cards.size) {
+      const empty = this.tree.querySelector(".nmm-empty");
+      if (empty && !visible(empty)) {
+        this.stopCameraPan();
+        this.cameraAnchor = null;
+        if (animate) this.panCameraTo({ x: 0, y: 0 }, 200);
+        else {
+          this.pan = { x: 0, y: 0 };
+          this.applyCamera();
+        }
+      }
+      return;
+    }
+
+    let target = preferred || this.selected.values().next().value;
+    while (target && !this.cards.has(target)) target = target.parent;
+    target ??= this.cards.has(this.branchFocus) ? this.branchFocus :
+      this.doc.roots.find(node => this.cards.has(node)) || this.cards.keys().next().value;
+    this.showNodeInViewport(target, animate);
+  }
+
   showNodeInViewport(node, animate = true, duration) {
     const card = this.cards.get(node);
     if (!card) return;
     this.stopCameraPan();
     this.cameraAnchor = null;
     const canvas = this.canvas.getBoundingClientRect();
-    const viewport = this.touchUI && this.canvas.ownerDocument.defaultView.visualViewport;
-    const frame = {
-      left: Math.max(canvas.left, viewport?.offsetLeft ?? canvas.left),
-      top: Math.max(canvas.top, viewport?.offsetTop ?? canvas.top),
-      right: Math.min(canvas.right, viewport ? viewport.offsetLeft + viewport.width : canvas.right),
-      bottom: Math.min(canvas.bottom, viewport ? viewport.offsetTop + viewport.height : canvas.bottom),
-    };
+    const frame = this.viewportFrame(canvas);
     if (this.nodeFocus && this.touchUI) {
       const win = this.canvas.ownerDocument.defaultView;
       for (const bar of this.canvas.ownerDocument.querySelectorAll(".mobile-navbar, .mobile-toolbar")) {
@@ -1989,7 +2052,8 @@ class MindMapView extends FileView {
     return button;
   }
 
-  render(doc, preservePosition = true) {
+  render(doc, { preservePosition = true, anchor: preferred, recover = true } = {}) {
+    this.stopCameraPan();
     this.cancelBoundaryResize?.();
     this.cancelDrag?.();
     this.cancelCanvasGesture?.();
@@ -2006,7 +2070,7 @@ class MindMapView extends FileView {
     }
     const active = this.tree.ownerDocument.activeElement;
     const focused = [...this.cards].find(([, card]) => card.contains(active))?.[0];
-    const anchor = this.nodeFocus?.node || focused || [...this.selected][0] || this.branchFocus || oldDoc?.roots[0];
+    const anchor = preferred || this.nodeFocus?.node || focused || [...this.selected][0] || this.branchFocus || oldDoc?.roots[0];
     const position = preservePosition && this.cards.get(anchor)?.getBoundingClientRect();
     this.cameraAnchor = null;
     const follow = node => {
@@ -2090,6 +2154,7 @@ class MindMapView extends FileView {
     const foldable = this.foldableNodes();
     this.collapseAllButton.disabled = Boolean(this.nodeFocus) || foldable.every(node => this.collapsed.has(node.id ?? node.line));
     this.expandAllButton.disabled = Boolean(this.nodeFocus) || foldable.every(node => !this.collapsed.has(node.id ?? node.line));
+    this.expandLevelButton.disabled = Boolean(this.nodeFocus) || !foldable.length;
     this.collapseAllButton.setAttribute("aria-pressed", String(foldable.length > 0 && this.collapseAllButton.disabled));
     this.expandAllButton.setAttribute("aria-pressed", String(foldable.length > 0 && this.expandAllButton.disabled));
     const ignored = doc.arrows.filter(entry => !doc.resolve(entry.source) || !doc.resolve(entry.target)).length +
@@ -2124,8 +2189,18 @@ class MindMapView extends FileView {
       this.setFocusCard(activeCard);
       this.focusLight.setCard(activeCard);
     }
-    if (anchor && position) this.keepPosition(follow(anchor), position);
+    const nextAnchor = anchor && follow(anchor);
+    if (position) this.keepPosition(nextAnchor, position);
     this.draw();
+    if (recover) {
+      let ancestor = anchor;
+      let target = nextAnchor;
+      while (!this.cards.has(target) && ancestor?.parent) {
+        ancestor = ancestor.parent;
+        target = follow(ancestor);
+      }
+      this.recoverMapInViewport(target ?? nextAnchor);
+    }
     if (focused) this.cards.get(this.nodeFocus?.node || follow(focused))?.querySelector(".nmm-title")?.focus({ preventScroll: true });
   }
 
@@ -2230,30 +2305,29 @@ class MindMapView extends FileView {
   }
 
   foldableNodes() {
-    return this.doc.nodes.filter(node => node.children.some(child => !this.summaryTargets.has(child)));
+    return this.doc?.nodes.filter(node => node.children.some(child => !this.summaryTargets.has(child))) ?? [];
   }
 
-  setAllFolds(collapsed) {
+  setFoldDepth(level) {
     if (!this.doc || this.nodeFocus) return;
-    const keys = collapsed ? this.foldableNodes().map(node => node.id ?? node.line) : [];
+    const keys = level === Infinity ? [] : this.foldableNodes().filter(node => {
+      let depth = 1;
+      for (let parent = node.parent; parent && depth < level; parent = parent.parent) depth++;
+      return depth >= level;
+    }).map(node => node.id ?? node.line);
     this.collapsed = new Set(keys);
     for (const saved of [this.branchReturn, this.searchReturn]) {
       if (saved) saved.collapsed = keys;
     }
-    const anchor = this.branchFocus || this.doc.roots.find(node => this.cards.has(node));
-    const position = this.cards.get(anchor)?.getBoundingClientRect();
-    this.render(this.doc, false);
-    this.keepPosition(anchor, position);
+    this.render(this.doc);
   }
 
   toggleFold(node) {
-    const position = this.cards.get(node)?.getBoundingClientRect();
     const key = node.id || node.line;
     const expanded = this.collapsed.has(key);
     if (expanded) this.collapsed.delete(key);
     else this.collapsed.add(key);
-    this.render(this.doc, false);
-    this.keepPosition(node, position);
+    this.render(this.doc, { anchor: node });
     const card = this.cards.get(node);
     card?.querySelector(".nmm-title")?.focus({ preventScroll: true });
     const changed = expanded ? card?.parentElement.querySelector(":scope > .nmm-children") : card?.querySelector(".nmm-fold");

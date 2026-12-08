@@ -28,7 +28,7 @@ You can also copy `main.js`, `manifest.json`, and `styles.css` from the GitHub r
 
 Open a Markdown note (or copy [the demo note](Demo.md) into your vault), then choose **Mindmap Mode (by NotMindmap)** from the note menu or **NotMindmap: Mindmap Mode** from the command palette. Use the **Back to Markdown** button in the toolbar to switch back.
 
-Use the toolbar to add a child or sibling, including while editing a node. On mobile, double-tap node text to edit or press and hold for more actions. Tap away to save an edit.
+Use the toolbar to add a child or sibling, including while editing a node. On mobile, double-tap node text to edit or press and hold for more actions. Tap away to save an edit. Use the chevron next to **Expand all** to show a fixed number of levels.
 
 See [development and testing](tests/README.md) to build NotMindmap from a checkout and run its regression tests.
 
