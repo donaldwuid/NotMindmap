@@ -727,6 +727,119 @@
       check(!frames().length && await read() === "---\n---\n" + source, "Removing the boundary changed its member nodes");
     },
 
+    async "Edit arrow labels inside the map and discard stale drafts"() {
+      const source = ["---", "mindmap-arrows:", '  - "left -> right"',
+        "mindmap-summaries:", '  - "root -> summary"', "---", "# Root ^root", "",
+        "- Left ^left", "- Right ^right", "- Summary ^summary", ""].join("\n");
+      const { view, read, file } = await open("inline relation editors", source);
+      const position = () => [...view.cards].map(([node, element]) => {
+        const box = element.getBoundingClientRect();
+        return [node.id, box.left, box.top];
+      });
+      const before = JSON.stringify(position());
+      const camera = JSON.stringify([view.pan, view.zoom]);
+      const editArrow = async () => {
+        const { hit } = [...view.arrowPaths.values()][0];
+        const at = hit.getPointAtLength(hit.getTotalLength() / 2).matrixTransform(hit.getScreenCTM());
+        clickContext(hit, at.x, at.y);
+        (await menuItem(view.doc.arrows[0].label ? "Edit label" : "Add label")).click();
+        const input = view.arrowForm.querySelector("input");
+        check(input && view.canvas.contains(input) && !document.querySelector(".modal-container"),
+          "Arrow editing opened outside the map");
+        if (view.doc.source === source) check(JSON.stringify(position()) === before && JSON.stringify([view.pan, view.zoom]) === camera,
+          "Opening a relation editor moved the map");
+        return input;
+      };
+      let input = await editArrow();
+      input.value = "Canceled label";
+      key(input, "Escape");
+      check(view.arrowForm.hidden && await read() === source, "Cancel saved the arrow draft");
+      input = await editArrow();
+      input.value = "Across branches";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      view.arrowForm.requestSubmit();
+      await view.pending;
+      check(view.arrowForm.hidden && view.doc.arrows[0].label === "Across branches" &&
+        (await read()).includes("Across branches"), "The inline arrow label did not save");
+      const saved = await read();
+      input = await editArrow();
+      input.value = "Unsaved";
+      await vault.modify(file, saved + "\nExternal prose\n");
+      await until(() => view.arrowForm.hidden, "External edits left an outdated arrow draft open");
+      check(!(await read()).includes("Unsaved"), "External editing saved a stale draft");
+
+      await editArrow();
+      await view.openMarkdown();
+      check(view.arrowForm.hidden, "Leaving the map kept a relation draft open");
+    },
+
+    async "Adjust summary coverage with two range handles and align its card to covered branches"() {
+      const source = ["---", "mindmap-summaries:", '  - "b,c -> summary"', "---",
+        "# Root ^root", "", "- A ^a", "  - A detail ^a-detail", "- B ^b", "  - B detail ^b-detail",
+        "- C ^c", "- D ^d", "- Summary ^summary", "  - Summary detail ^summary-detail", ""].join("\n");
+      const { view, read, file } = await open("summary range", source);
+      const frame = () => view.summaryRanges.querySelector(".nmm-summary-range");
+      const aligned = () => {
+        view.draw();
+        const group = view.groups.find(group => group.target.id === "summary");
+        const bounds = view.summaryBounds(group);
+        check(Math.abs(view.box(card(view, "summary")).y - (bounds.top + bounds.bottom) / 2) < 1,
+          "The summary is not centered on its coverage");
+      };
+      aligned();
+      check(!frame(), "An unselected summary showed range controls");
+      title(view, "summary").click();
+      check(frame() && frame().querySelectorAll("button").length === 2 &&
+        !document.querySelector(".modal-container"), "Selecting the summary did not show exactly two handles");
+      const pan = JSON.stringify([view.pan, view.zoom]);
+      const positions = ["a", "b", "c", "d"].map(id => card(view, id).getBoundingClientRect().top);
+      const dragRange = async (side, id, finish = "pointerup", pointerType = "mouse") => {
+        const before = await read();
+        const handle = frame().querySelector('[data-side="' + side + '"]');
+        const [x, y] = center(handle);
+        const destination = center(card(view, id))[1];
+        const send = (element, type, cy) => element.dispatchEvent(new PointerEvent(type, {
+          button: 0, pointerId: 18, pointerType, clientX: x, clientY: cy, bubbles: true, cancelable: true,
+        }));
+        send(handle, "pointerdown", y);
+        send(view.canvas, "pointermove", destination);
+        check(frame().classList.contains("nmm-summary-range-preview") && await read() === before,
+          "Range dragging did not preview locally");
+        if (finish === "Escape") key(view.canvas, "Escape");
+        else send(view.canvas, finish, destination);
+        await view.pending;
+      };
+      await dragRange("top", "a", "Escape");
+      check(await read() === source, "Escape wrote summary members");
+      await dragRange("top", "a");
+      check(view.doc.summaries[0].members.join(",") === "a,b,c", "Top handle did not extend to A");
+      aligned();
+      await dragRange("bottom", "d", "pointerup", "touch");
+      check(view.doc.summaries[0].members.join(",") === "a,b,c,d", "Touch did not extend the bottom range");
+      aligned();
+      check(JSON.stringify([view.pan, view.zoom]) === pan &&
+        positions.every((top, i) => Math.abs(top - card(view, ["a", "b", "c", "d"][i]).getBoundingClientRect().top) < 1),
+        "Editing a summary moved source branches or the camera");
+      await view.stepHistory(false);
+      check(view.doc.summaries[0].members.join(",") === "a,b,c", "Undo lost the previous range");
+      await view.stepHistory(true);
+      aligned();
+      title(view, "a").click();
+      check(!frame(), "Selecting another node kept summary controls visible");
+      title(view, "summary").click();
+      view.toggleFold(view.doc.resolve("root"));
+      aligned();
+      check(card(view, "summary") && frame() && !frame().querySelector("button"),
+        "A folded source should retain the summary and range without invisible-node handles");
+      view.toggleFold(view.doc.resolve("root"));
+      title(view, "summary").click();
+      const handle = frame().querySelector("button");
+      const [x, y] = center(handle);
+      handle.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 19, clientX: x, clientY: y, bubbles: true }));
+      await vault.modify(file, (await read()) + "\nExternal paragraph\n");
+      await until(() => !view.summaryResize, "External note changes kept the range drag active");
+    },
+
     async "Put the mind map command next to the native Markdown modes"() {
       const file = await create("note menu", "# Menu\n");
       await tab.setViewState({ type: "markdown", state: { file: file.path }, active: true });

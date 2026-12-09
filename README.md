@@ -14,10 +14,10 @@ Along with smooth everyday mind map editing, here’s what stands out.
 - **Editable tables.** Compare values while keeping the header and first column in view. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown.
 
   ![Editable tables demo](assets/features/tables.gif)
-- **Summaries.** Capture the takeaway from one or more branches, including their descendants. A branch summary stays visible when the branch is folded.
+- **Summaries.** Capture the takeaway from one or more branches, including their descendants. Select a summary and drag its range handles to adjust the covered sibling branches. A branch summary stays visible when the branch is folded.
 
   ![Summaries demo](assets/features/summaries.gif)
-- **Labeled cross-links.** Explain how ideas in separate branches relate while keeping each idea in its place in the Markdown hierarchy.
+- **Labeled cross-links.** Explain how ideas in separate branches relate, with labels edited directly in the map. Each idea keeps its place in the Markdown hierarchy.
 
   ![Create a cross-link, then edit and save its label](assets/features/cross-links.gif)
 - **Boundaries.** Group related nodes and label what they have in common. The boundary follows its member nodes as the map lays them out.

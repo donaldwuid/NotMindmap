@@ -66,8 +66,7 @@ globalThis.nmmDemoScenes = (() => {
           clickContext(hit, at.x, at.y);
           await click(await menuItem("Add label"));
           const input = await until(() => document.querySelector('[aria-label="Arrow label"]'), "Arrow label editor did not open");
-          // Keep the real modal above the recorder's fixed capture surface.
-          input.closest(".modal-container").style.zIndex = "2147483645";
+          expect(view.canvas.contains(input), "Arrow labels must edit inside the map");
         }],
         ...editLabel('[aria-label="Arrow label"]', "Links across branches", (view, text) =>
           [...view.arrowPaths.values()][0].label?.textContent === text),
