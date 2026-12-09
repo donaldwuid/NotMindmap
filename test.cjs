@@ -42,9 +42,12 @@ if (values.vault || values["vault-path"] || values.install) {
     assert.ok(readFileSync(path.join(root, file)).equals(readFileSync(path.join(installed, file))),
       `Installed ${file} differs from this build. Install the current build before running UI tests.`);
   }
-  const scriptPath = Buffer.from(path.join(root, "tests", "obsidian.js"), "utf8").toString("base64");
+  const scriptFiles = ["ui-helpers.js", "obsidian.js"]
+    .map(file => Buffer.from(path.join(root, "tests", file), "utf8").toString("base64"));
   run("obsidian", [vaultArg, "plugin:reload", `id=${id}`]);
-  const script = `eval(require('fs').readFileSync(Buffer.from('${scriptPath}','base64').toString('utf8'),'utf8'))`;
+  const [helpers, suite] = scriptFiles.map(file =>
+    `require('fs').readFileSync(Buffer.from('${file}','base64').toString('utf8'),'utf8')`);
+  const script = `eval(${helpers} + '\\n' + ${suite})`;
   const output = run("obsidian", [vaultArg, "eval", `code=${script}`]);
   process.stdout.write(output);
   assert.match(output, /NOTMINDMAP_UI_PASS/, "Obsidian UI suite failed or did not complete.");

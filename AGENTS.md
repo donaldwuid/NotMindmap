@@ -11,7 +11,7 @@ Use this order when prioritizing product polish and verification:
 5. Boundaries.
 6. Other features, including focus, search, and reference previews.
 
-When adding a significant user-facing feature or changing what an existing feature enables, update the README in the same change. Order standout features by how directly they help readers understand the logical organization of a Markdown document. Lead with features for navigating the hierarchy and understanding relationships between ideas. Describe the benefit to the reader and keep routine mind map operations to a short line below the screenshot.
+When adding a significant user-facing feature or changing what an existing feature enables, update the README in the same change. Order standout features by how directly they help readers understand the logical organization of a Markdown document. In the README, order standout features as desktop and mobile experience, editable tables, summaries, labeled cross-links, boundaries, reference previews, and Focus and navigation. Desktop and mobile experience comes first, tables second, and Focus last. Describe the benefit to the reader and keep routine mind map operations to a short line below the screenshot.
 
 ## Markdown and the map
 
@@ -48,3 +48,9 @@ When adding a significant user-facing feature or changing what an existing featu
 - Use `tests/obsidian.js` for mind map interactions. Drive the same keyboard, pointer, or menu actions a user would take, and assert the resulting DOM or SVG state. If the action writes to the note, also check the saved Markdown. For example, a table column drag should move its header, alignment, and cells together. Folding a branch should hide weak links to its hidden nodes and keep its summary visible.
 - For mobile regressions, exercise a narrow viewport and realistic event order. For toolbar insertion, simulate pointer down, editor blur, and click, then verify both the saved text and the placement of the new node. Report phone-width integration, browser touch input, and physical device verification according to which actually ran.
 - Run the full suite when the user requests testing, before a push, or once at the end of a large change such as a cross-cutting refactor. Use the one-command build, install, and test workflow in [tests/README.md](tests/README.md). If Obsidian is unavailable, run `node test.cjs` and report that the Obsidian cases remain unverified.
+
+## README demos
+
+- Give a GIF to standout features whose effect is clear in about two seconds. Keep each clip centered on its feature. Cross-link and Boundary clips must show creation from an empty state followed by editing and saving an explanatory label. Keep the synthetic public Markdown fixtures in `demo/`, and share UI primitives with the regression suite.
+- Record with `node demo/record.cjs` in a dedicated demo vault. Refresh the affected clips when behavior or the visible controls change. Use the optional asset-only commit during release when refreshing images.
+- Generate the hero from the same note in Markdown and NotMindmap. Keep the two dashed frames, the Mindmap Mode command between them, and Smiley Sans for the display labels.

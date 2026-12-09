@@ -1,0 +1,55 @@
+<!-- The three screenshots and the font are supplied by record.cjs. -->
+<div class="nmm-demo-hero">
+  <style>
+    @font-face { font-family: "Smiley Sans"; src: url("FONT_URL") format("opentype"); }
+    .nmm-demo-hero {
+      position: fixed; inset: 0; z-index: 2147483647; width: 1200px; height: 560px;
+      box-sizing: border-box; padding: 26px 28px; background: #f7f6f3; color: #252434;
+      display: grid; grid-template-columns: 300px 226px 1fr; gap: 19px; grid-template-rows: minmax(0, 1fr); align-items: center;
+      font-family: system-ui, sans-serif;
+    }
+    .nmm-demo-hero * { box-sizing: border-box; }
+    .nmm-demo-hero section {
+      --ink: #8724bc; --tint: #f1e7fb;
+      min-width: 0; min-height: 0; border: 3px dashed var(--ink); border-radius: 18px;
+      padding: 12px; height: 100%; background: var(--tint);
+      display: flex; flex-direction: column;
+    }
+    .nmm-demo-hero .map { --ink: #006eb7; --tint: #e7f2fb; }
+    .nmm-demo-hero h2 {
+      font: 37px/1.1 "Smiley Sans", sans-serif; color: var(--ink);
+      margin: 0 0 10px; letter-spacing: normal; padding: 1px 3px;
+    }
+    .nmm-demo-hero img {
+      display: block; width: 100%; height: auto; min-height: 0; object-fit: contain; border-radius: 10px; background: white;
+      border: 1px solid #2d2d4120; margin-top: auto; margin-bottom: auto;
+    }
+    .nmm-demo-hero .bridge { display: flex; flex-direction: column; align-items: center; text-align: center; }
+    .nmm-demo-hero .command {
+      width: 100%; background: white; padding: 4px; border-radius: 9px;
+      box-shadow: 0 3px 10px #30244318;
+    }
+    .nmm-demo-hero .arrows { width: 100%; height: 72px; margin-top: -5px; }
+    .nmm-demo-hero .caption {
+      font: 20px/1.1 "Smiley Sans", sans-serif; color: var(--ink); padding: 8px 3px 2px;
+    }
+  </style>
+  <section>
+    <h2>One regular .md file</h2>
+    <img src="MARKDOWN_IMAGE" alt="One Markdown note in source mode">
+    <div class="caption">Headings, lists, images, and tables</div>
+  </section>
+  <div class="bridge">
+    <img class="command" src="MENU_IMAGE" alt="Mindmap Mode (by NotMindmap) in the Obsidian note menu">
+    <svg class="arrows" viewBox="0 0 185 72" aria-hidden="true">
+      <path d="M2 50 C45 50 68 20 107 20 H176" fill="none" stroke="#192232" opacity=".08" stroke-width="9" stroke-linecap="round"/>
+      <path d="M2 47 C45 47 68 17 107 17" fill="none" stroke="#8724bc" stroke-width="3.5" stroke-linecap="round"/>
+      <path d="M107 17 H178 M169 10 L178 17 L169 24" fill="none" stroke="#006eb7" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+  <section class="map">
+    <h2>Edit it as a mind map</h2>
+    <img src="MAP_IMAGE" alt="The same note in the NotMindmap editor">
+    <div class="caption">On desktop and mobile</div>
+  </section>
+</div>

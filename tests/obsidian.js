@@ -10,15 +10,7 @@
   const check = (condition, message) => {
     if (!condition) throw new Error(message);
   };
-  const until = async (condition, message) => {
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline) {
-      const value = condition();
-      if (value) return value;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    throw new Error(message);
-  };
+  const { center, clickContext, until, menuItem } = ui;
   const create = async (name, source) => {
     const file = await vault.create(prefix + name + ".md", source);
     fixtures.push(file);
@@ -34,15 +26,9 @@
   const title = (view, id) => card(view, id).querySelector(".nmm-title");
   const key = (el, value, options = {}) => el.dispatchEvent(
     new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ...options }));
-  const clickContext = (el, x, y) => el.dispatchEvent(
-    new MouseEvent("contextmenu", { button: 2, clientX: x, clientY: y, bubbles: true, cancelable: true }));
   const touch = (element, type, x, y, id = 1) => element.dispatchEvent(new PointerEvent(type, {
     pointerType: "touch", pointerId: id, clientX: x, clientY: y, bubbles: true, cancelable: true,
   }));
-  const center = element => {
-    const box = element.getBoundingClientRect();
-    return [box.x + box.width / 2, box.y + box.height / 2];
-  };
   const hold = async (element, label) => {
     const point = center(element);
     touch(element, "pointerdown", ...point);
@@ -50,8 +36,6 @@
     touch(element, "pointerup", ...point);
     return menuItem(label);
   };
-  const menuItem = text => until(() => [...document.querySelectorAll(".menu-item")]
-    .find(el => el.textContent.trim() === text), "Missing menu item " + text);
   const drag = (handle, cell, axis, edge, view) => {
     const box = cell.getBoundingClientRect();
     const x = axis === "column" ? (edge === "before" ? box.left + 1 : box.right - 1) : box.left + box.width / 2;
