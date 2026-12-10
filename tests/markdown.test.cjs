@@ -174,7 +174,7 @@ test("repeatedly move paragraphs and list items past each other without growing 
 test("keep code and display math out of the heading tree", () => {
   const source = "# Code\n\n````markdown\n- ````\n# Example\n````\n\n$$\n# Equation\n$$\n\n# Next\n";
   const doc = plain(source);
-  assert.deepEqual(doc.nodes.map(node => node.text), ["Code", "Next"]);
+  assert.deepEqual(doc.nodes.map(node => node.text), ["Code", "````markdown\n- ````\n# Example\n````", "Next"]);
   assert.equal(doc.result(), source);
   assert.equal(doc.hasUnrepresentedContent(doc.nodes[0]), true);
   doc.deleteBranch(doc.nodes[0]);
@@ -266,4 +266,246 @@ test("enumerate image embeds in source order and resize only the chosen image", 
   assert.deepEqual(doc.imageEmbeds(node).map(embed => embed.label), ["first.png|80x40", "Second|120"]);
   doc.resizeImage(node, 1, 160);
   assert.equal(doc.result(), "# Root\n\n- Show `![[example.png]]` and ![[first.png|80x40]]\n  ![Second|160](second.png)\n");
+});
+
+
+test("toggle tasks without changing list formatting, IDs, details, or children", () => {
+  const source = "# Root\r\n\r\n+ [X] **Read** ^task\r\n  Detail.\r\n  - Child\r\n1) Pending\r\n";
+  const doc = plain(source);
+  doc.toggleTask(doc.resolve("task"));
+  assert.equal(doc.result(), source.replace("[X]", "[ ]"));
+  const next = plain(doc.result());
+  next.setTask(next.nodes.at(-1), true);
+  const saved = plain(next.result());
+  assert.equal(saved.nodes.at(-1).text, "[ ] Pending");
+  saved.setTask(saved.nodes.at(-1), false);
+  assert.equal(saved.result(), source.replace("[X]", "[ ]"));
+  assert.throws(() => doc.setTask(doc.roots[0], true), /list items/);
+});
+
+test("represent fenced code as complete nodes and preserve surrounding rich Markdown", () => {
+  const source = "# Root\r\n\r\nBody.\r\n\r\n~~~js\r\n  const x = 1;\r\n\r\n# literal heading\r\n~~~\r\n\r\n^code\r\n\r\n- Next\r\n";
+  const doc = plain(source);
+  assert.deepEqual(doc.roots[0].children.map(node => Boolean(node.codeEnd)), [false, true, false]);
+  const code = doc.resolve("code");
+  assert.equal(doc.editorText(code), "~~~js\n  const x = 1;\n\n# literal heading\n~~~");
+  assert.equal(doc.result(), source);
+  doc.rename(code, "````python\n  print(1)\n```\n\n````");
+  const saved = plain(doc.result());
+  assert.equal(saved.editorText(saved.resolve("code")), "````python\n  print(1)\n```\n\n````");
+  assert.equal(saved.roots[0].children.at(-1).text, "Next");
+  assert.throws(() => saved.rename(saved.resolve("code"), "```js\nx\n```\n- Extra"), /one fenced/);
+  assert.equal(saved.hasUnrepresentedContent(saved.resolve("code")), false);
+});
+
+test("add, move, copy, paste, and delete code blocks with indentation and external IDs", () => {
+  const doc = plain("# Root\n\n- One\n- Two\n");
+  const line = doc.addCode(doc.nodes[1]);
+  const added = plain(doc.result());
+  const code = added.nodes.find(node => node.line === line);
+  assert.equal(code.parent.text, "One");
+  added.rename(code, "```js\n  const x = 1;\n\n``` ");
+  const edited = plain(added.result());
+  const current = edited.nodes.find(node => node.codeEnd);
+  const id = edited.ensureId(current);
+  const referenced = plain(edited.result());
+  assert.equal(referenced.resolve(id).text, current.text);
+  assert.match(referenced.source, /``` \n\n  \^nmm-/);
+  const moving = referenced.resolve(id);
+  referenced.move(moving, referenced.nodes.find(node => node.text === "Two"), "child");
+  const moved = plain(referenced.result());
+  assert.equal(moved.resolve(id).parent.text, "Two");
+  const clipboard = moved.copySelection([moved.resolve(id)]);
+  moved.pasteBranches(moved.nodes.find(node => node.text === "One"), clipboard);
+  const pasted = plain(moved.result());
+  const copies = pasted.nodes.filter(node => node.codeEnd);
+  assert.equal(copies.length, 2);
+  assert.equal(copies[0].text, copies[1].text);
+  assert.notEqual(copies[0].id, copies[1].id);
+  pasted.deleteBranch(copies[0]);
+  assert.equal(plain(pasted.result()).nodes.filter(node => node.codeEnd).length, 1);
+});
+
+test("retain unterminated code and list-prefixed fences without parsing code as nodes", () => {
+  const source = "# Root\n\n- ```js\n    const x = 1;\n  ```\n- Next\n\n```text\n# literal\n- literal";
+  const doc = plain(source);
+  assert.equal(doc.nodes.filter(node => node.codeEnd).length, 2);
+  assert.equal(doc.nodes[1].text, "```js\n  const x = 1;\n```");
+  assert.equal(doc.nodes[2].text, "Next");
+  assert.equal(doc.nodes.at(-1).codeClosed, false);
+  assert.equal(doc.result(), source);
+  assert.throws(() => doc.ensureId(doc.nodes.at(-1)), /Close the code fence/);
+});
+
+
+test("render native Callouts as source-ordered content nodes with custom types and nested blocks", () => {
+  const source = "# Root\r\n\r\nBody.\r\n\r\n> [!custom-tip]- Caption\r\n> **Important**\r\n>\r\n> > [!warning] Nested\r\n> > Detail.\r\n> ```js\r\n> # literal\r\n> ```\r\n\r\n^callout\r\n\r\n- Next\r\n";
+  const doc = plain(source);
+  const callout = doc.resolve("callout");
+  assert.deepEqual(doc.roots[0].children.map(node => Boolean(node.calloutEnd)), [false, true, false]);
+  assert.match(doc.editorText(callout), /^> \[!custom-tip\]- Caption/);
+  assert.equal(doc.hasUnrepresentedContent(callout), false);
+  assert.equal(doc.result(), source);
+  doc.rename(callout, "> [!success] Updated\n> First line\n>\n> Last line");
+  const saved = plain(doc.result());
+  assert.equal(saved.resolve("callout").text, "> [!success] Updated\n> First line\n>\n> Last line");
+  assert.equal(saved.nodes.at(-1).text, "Next");
+  assert.throws(() => saved.rename(saved.resolve("callout"), "> [!note]\nOutside"), /one Callout/);
+});
+
+test("create, move, copy, paste, cut, and delete complete Callouts with external block IDs", () => {
+  const source = "# Root\n\n- One\n- Two\n";
+  const doc = plain(source);
+  const line = doc.addCallout(doc.nodes[1], "warning");
+  const added = plain(doc.result());
+  const callout = added.nodes.find(node => node.line === line);
+  assert.equal(callout.parent.text, "One");
+  assert.equal(callout.text, "> [!warning]\n> New note");
+  const id = added.ensureId(callout);
+  const referenced = plain(added.result());
+  referenced.move(referenced.resolve(id), referenced.nodes.find(node => node.text === "Two"), "before");
+  const moved = plain(referenced.result());
+  assert.equal(moved.resolve(id).parent, moved.roots[0]);
+  const clipboard = moved.copySelection([moved.resolve(id)]);
+  moved.pasteBranches(moved.nodes.find(node => node.text === "Two"), clipboard);
+  const pasted = plain(moved.result());
+  const copies = pasted.nodes.filter(node => node.calloutEnd);
+  assert.equal(copies.length, 2);
+  assert.equal(copies[0].text, copies[1].text);
+  assert.notEqual(copies[0].id, copies[1].id);
+  pasted.cutSelection([copies[0]]);
+  const cut = plain(pasted.result());
+  assert.equal(cut.nodes.filter(node => node.calloutEnd).length, 1);
+  cut.deleteBranch(cut.nodes.find(node => node.calloutEnd));
+  assert.equal(plain(cut.result()).nodes.filter(node => node.calloutEnd).length, 0);
+});
+
+test("keep consecutive and list-prefixed Callouts distinct from neighboring prose and lists", () => {
+  const source = "# Root\n\n> [!note] First\n> Text.\n\n> [!tip] Second\n> More.\n\n- > [!question] Third\n  > Detail.\n- Next\n";
+  const doc = plain(source);
+  assert.equal(doc.nodes.filter(node => node.calloutEnd).length, 3);
+  assert.equal(doc.nodes.at(-1).text, "Next");
+  assert.equal(doc.result(), source);
+  doc.rename(doc.nodes.at(-2), "> [!question] Updated\n> Details.");
+  assert.match(doc.result(), /- > \[!question\] Updated\n  > Details\./);
+});
+
+
+test("replace emoji marker categories while preserving tasks, headings, details, and IDs", () => {
+  const source = "# Root ^root\r\n\r\n- [x] \uD83D\uDD34 \uD83C\uDF13 **Read this** ^task\r\n  Detail.\r\n  - Child\r\n";
+  const doc = plain(source);
+  doc.setMarker(doc.resolve("task"), "priority", "\uD83D\uDD35");
+  assert.equal(doc.result(), source.replace("\uD83D\uDD34", "\uD83D\uDD35"));
+  const next = plain(doc.result());
+  next.setMarker(next.resolve("task"), "progress", "\uD83C\uDF15");
+  const saved = plain(next.result());
+  assert.equal(saved.resolve("task").text, "[x] \uD83D\uDD35 \uD83C\uDF15 **Read this**");
+  assert.equal(saved.resolve("task").detail[0], "Detail.");
+  assert.equal(saved.resolve("task").children[0].text, "Child");
+  saved.setMarker(saved.resolve("task"), "priority", null);
+  assert.equal(saved.result(), source.replace("\uD83D\uDD34 \uD83C\uDF13", "\uD83C\uDF15"));
+  const heading = plain("## Title ### ^heading\n");
+  heading.setMarker(heading.resolve("heading"), "rating", "\uD83D\uDE0D");
+  assert.equal(heading.result(), "## \uD83D\uDE0D Title ### ^heading\n");
+});
+
+test("recognize variation selectors and keep interior emoji and inline Markdown intact", () => {
+  const doc = plain("- \u26A0 Text with \uD83D\uDE0D inside ^node\n");
+  doc.setMarker(doc.resolve("node"), "status", "\u2705");
+  assert.equal(doc.result(), "- \u2705 Text with \uD83D\uDE0D inside ^node\n");
+  const numbered = plain("- 1\u20E3 Text\n");
+  numbered.setMarker(numbered.roots[0], "number", "2\uFE0F\u20E3");
+  assert.equal(numbered.result(), "- 2\uFE0F\u20E3 Text\n");
+  const adjacent = plain("- \uD83D\uDE0D\uD83D\uDD34Literal\n");
+  adjacent.setMarker(adjacent.roots[0], "priority", "\uD83D\uDD35");
+  assert.equal(adjacent.result(), "- \uD83D\uDD35 \uD83D\uDE0D\uD83D\uDD34Literal\n");
+  assert.throws(() => doc.setMarker(doc.resolve("node"), "priority", "unknown"), /Invalid node marker/);
+});
+
+test("add and remove all five emoji categories without introducing metadata", () => {
+  const { MARKERS } = require("../markdown");
+  const source = "Paragraph with **formatting**. ^body\n";
+  let doc = plain(source);
+  for (const group of MARKERS) {
+    doc.setMarker(doc.resolve("body"), group.key, group.options[0][0]);
+    doc = plain(doc.result());
+  }
+  for (const group of MARKERS) {
+    doc.setMarker(doc.resolve("body"), group.key, null);
+    doc = plain(doc.result());
+  }
+  assert.equal(doc.source, source);
+});
+
+
+test("default ordinary inserts follow source type and preserve paragraph siblings", () => {
+  for (const [source, expected] of [["# Root\n", "h2"], ["## Root\n", "paragraph"],
+      ["### Root\n", "paragraph"], ["# Root\n\n- Existing\n", "list"]]) {
+    const doc = plain(source);
+    const line = doc.insertNode(doc.roots[0], "child", "Added");
+    const saved = plain(doc.result());
+    const added = saved.nodes.find(node => node.line === line);
+    assert.equal(saved.nodeFormat(added), expected);
+    assert.equal(added.parent, saved.roots[0]);
+    assert.doesNotMatch(saved.source, /\^nmm/);
+  }
+  for (const placement of ["above", "below"]) {
+    const doc = plain("## Section\n\nBody.\n\n- Next\n");
+    const line = doc.insertNode(doc.nodes[1], placement, "Another paragraph.");
+    const saved = plain(doc.result());
+    assert.ok(saved.nodes.find(node => node.line === line).paragraphEnd);
+    assert.deepEqual(saved.roots[0].children.map(node => node.text),
+      placement === "above" ? ["Another paragraph.", "Body.", "Next"] : ["Body.", "Another paragraph.", "Next"]);
+  }
+  const childTask = plain("1. [x] Parent\n");
+  const childLine = childTask.insertNode(childTask.nodes[0], "child", "Task child");
+  const savedTask = plain(childTask.result());
+  assert.equal(savedTask.nodes.find(node => node.line === childLine).text, "[ ] Task child");
+  assert.equal(savedTask.nodes[1].marker, "1.");
+  const task = plain("- [x] Done\n");
+  task.insertNode(task.nodes[0], "below", "Next task");
+  assert.match(task.result(), /- \[ \] Next task/);
+});
+
+test("leaf format choices preserve IDs, text and nearby hierarchy", () => {
+  const source = "## Section\r\n\r\nBody **text**.\r\nSecond line. ^body\r\n\r\n- Next\r\n";
+  const doc = plain(source);
+  assert.deepEqual(doc.formatOptions(doc.resolve("body")), ["paragraph", "list"]);
+  doc.convertFormat(doc.resolve("body"), "list");
+  const saved = plain(doc.result());
+  assert.equal(saved.editorText(saved.resolve("body")), "Body **text**.\nSecond line.");
+  assert.deepEqual(saved.roots[0].children.map(node => node.text), ["Body **text**.", "Next"]);
+  saved.convertFormat(saved.resolve("body"), "paragraph");
+  assert.equal(plain(saved.result()).editorText(plain(saved.result()).resolve("body")), "Body **text**.\nSecond line.");
+  const nested = plain("- Parent\n  - Child\n");
+  assert.deepEqual(nested.formatOptions(nested.nodes[1], true), ["paragraph", "list"]);
+  assert.throws(() => nested.convertFormat(nested.nodes[1], "h2"), /Markdown/);
+  assert.equal(nested.result(), nested.source);
+  const heading = plain("# Root\n\n## New\n");
+  assert.deepEqual(heading.formatOptions(heading.nodes[1], true), ["h2", "paragraph", "list"]);
+});
+
+test("restore converted prose and its new child as adjacent paragraphs", () => {
+  const source = "## Section\n\nBody **text**.\nSecond line. ^body\n\n- Next\n";
+  const doc = plain(source);
+  const line = doc.insertNode(doc.resolve("body"), "child", "Child ^child");
+  const saved = plain(doc.result());
+  saved.rename(saved.nodes.find(node => node.line === line), "Typed child");
+  const edited = plain(saved.result());
+  edited.restoreParagraph(edited.resolve("child"));
+  const restored = plain(edited.result());
+  assert.ok(restored.resolve("body").paragraphEnd && restored.resolve("child").paragraphEnd);
+  assert.equal(restored.editorText(restored.resolve("body")), "Body **text**.\nSecond line.");
+  assert.equal(restored.resolve("child").parent, restored.resolve("body").parent);
+  assert.deepEqual(restored.roots[0].children.map(node => node.text), ["Body **text**.", "Typed child", "Next"]);
+});
+
+
+test("extract visual prefix markers without changing Markdown or interior emoji", () => {
+  const source = "- [ ] \uD83D\uDD34 \uD83C\uDF13 **Read** \uD83D\uDD35 inside ^task\n";
+  const doc = plain(source);
+  const content = doc.markerContent(doc.resolve("task"));
+  assert.equal(content.text, "**Read** \uD83D\uDD35 inside");
+  assert.deepEqual(content.symbols.map(item => item.symbol), ["\uD83D\uDD34", "\uD83C\uDF13"]);
+  assert.equal(doc.result(), source);
 });

@@ -54,6 +54,265 @@
   const results = [];
 
   const cases = {
+    async "Hover native context submenus and replace table menus with marker grids"() {
+      const { view } = await open("native submenus", "# Root\n\n- \uD83D\uDD34 Item ^item\n\n  | Name |\n  | --- |\n  | B |\n  | A |\n");
+      clickContext(title(view, "item"));
+      const content = await menuItem("Add content");
+      check(content.classList.contains("has-submenu") && content.querySelector(".mod-submenu"),
+        "Content group did not show the native right arrow");
+      content.dispatchEvent(new PointerEvent("pointerover", { pointerType: "mouse", bubbles: true }));
+      await menuItem("Add table");
+      const old = view.activeMapMenu;
+      clickContext(card(view, "item").querySelector(".nmm-cell"));
+      check(!old.dom.isConnected, "Table menu kept the previous node menu");
+      check(!document.body.textContent.includes("Click a column header to sort"), "Instruction-only sort menu survived");
+      await menuItem("Sort by column");
+      const tableMenu = view.activeMapMenu;
+      card(view, "item").querySelector(".nmm-node-markers button").click();
+      check(!tableMenu.dom.isConnected && document.querySelectorAll(".nmm-marker-menu-row").length === 5,
+        "Corner marker did not replace the table menu with all categories");
+      const active = document.querySelector('.nmm-marker-menu-choices button[aria-pressed="true"]');
+      check(active?.textContent === "\uD83D\uDD34" && getComputedStyle(active).outlineStyle !== "none",
+        "Current marker did not have a visible selection border");
+      view.activeMapMenu.hide();
+    },
+
+    async "Edit selected arrow and boundary labels with buttons or double-click"() {
+      const source = ["---", "mindmap-arrows:", '  - "a -> b"', "mindmap-boundaries:",
+        '  - {members: ["a", "b"], label: Group}', "---", "# Root", "", "- A ^a", "- B ^b", ""].join("\n");
+      const { view } = await open("relation label entry", source);
+      await until(() => view.arrowPaths.has("a b"), "Arrow did not finish rendering");
+      let arrow = view.arrowPaths.get("a b");
+      check(arrow.edit.hidden, "Unselected arrow displayed its edit button");
+      arrow.hit.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      check(!arrow.edit.hidden, "Selected unlabeled arrow did not show a midpoint edit button");
+      arrow.edit.click();
+      check(view.arrowForm.querySelector(".nmm-arrow-label-input"), "Arrow pencil did not open label editing");
+      [...view.arrowForm.querySelectorAll("button")].find(button => button.textContent === "Cancel").click();
+      arrow = view.arrowPaths.get("a b");
+      arrow.hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      check(view.arrowForm.querySelector(".nmm-arrow-label-input"), "Arrow double-click did not edit its label");
+      [...view.arrowForm.querySelectorAll("button")].find(button => button.textContent === "Cancel").click();
+      const boundary = view.stage.querySelector('[data-boundary="0"][role="button"]');
+      boundary.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      check(view.boundaryForm.querySelector("input"), "Boundary double-click did not open label editing");
+      [...view.boundaryForm.querySelectorAll("button")].find(button => button.textContent === "Cancel").click();
+    },
+
+    async "Delete an anchored branch without pinning its replacement to the old position"() {
+      const { view } = await open("stable deletion", "# Root ^root\n\n- First ^first\n  - Child ^child\n- Second ^second\n");
+      view.recenter();
+      view.focusNode(view.doc.resolve("first"));
+      check(Number(getComputedStyle(card(view, "first")).zIndex) > Number(getComputedStyle(card(view, "second")).zIndex),
+        "Selected node did not rise above other cards");
+      const before = card(view, "root").getBoundingClientRect();
+      await view.deleteNodes(view.doc, [view.doc.resolve("first")]);
+      const after = card(view, "root").getBoundingClientRect();
+      check(Math.abs(before.left - after.left) < 2 && Math.abs(before.top - after.top) < 2,
+        "Deletion shifted the surviving root camera anchor");
+      check(!view.cameraPan && !view.doc.resolve("first"), "Visible deletion started unnecessary viewport recovery");
+    },
+
+    async "Click corner markers to replace and remove them independently of text edits"() {
+      const source = "- [ ] \uD83D\uDD34 Read this ^task\n";
+      const { view, read } = await open("interactive markers", source);
+      const badge = () => card(view, "task").querySelector(".nmm-node-markers button");
+      badge().click();
+      document.querySelector('[aria-label="\uD83D\uDD35 Lowest"]').click();
+      await view.pending;
+      check(view.doc.resolve("task").text === "[ ] \uD83D\uDD35 Read this", "Direct marker click did not replace its category");
+      view.editNode(title(view, "task"), view.doc.resolve("task"));
+      check(view.nodeEditor.input.value === "Read this", "The map text editor included the marker prefix");
+      view.nodeEditor.input.value = "Edited text";
+      await view.nodeEditor.finish(true, undefined, true);
+      check(view.doc.resolve("task").text === "[ ] \uD83D\uDD35 Edited text", "Text edit lost the task or marker");
+      badge().click();
+      document.querySelector('[aria-label="Remove priority"]').click();
+      await view.pending;
+      check(!badge() && (await read()).includes("- [ ] Edited text ^task"), "Direct removal lost text or kept the marker");
+    },
+
+    async "Select icon format tabs and replace a previous node context menu"() {
+      const { view, read } = await open("node tabs and menus", "# Root\n\n- First ^first\n- Second ^second\n");
+      title(view, "first").click();
+      check(!view.canvas.querySelector(".nmm-format-choice"), "Ordinary selection displayed a format tab");
+      clickContext(title(view, "first"));
+      const firstMenu = [...document.querySelectorAll(".menu")].at(-1);
+      clickContext(title(view, "second"));
+      check(!firstMenu.isConnected && document.querySelectorAll(".menu").length === 1,
+        "Opening a second context menu kept the previous one");
+      check(![...document.querySelectorAll(".menu-item")].some(item => item.textContent.includes("Paragraph / List")),
+        "Context menu still exposes the format-tab activation command");
+      key(document.querySelector(".menu"), "Escape");
+      check(!view.canvas.querySelector(".nmm-format-choice"), "Context selection displayed a format tab");
+      check((await read()).includes("- First ^first\n- Second ^second"), "Selecting tabs changed Markdown");
+    },
+
+    async "Choose attached formats after toolbar insert and restore prose on mobile"() {
+      const source = "# Root ^root\n\n## Section ^section\n\nBody **text**. ^body\n\n- Next ^next\n";
+      const { view, read } = await open("attached formats", source);
+      view.focusNode(view.doc.resolve("section"));
+      await view.createChildNode(view.doc.resolve("section"));
+      await until(() => view.nodeEditor?.input, "New paragraph editor did not open");
+      let input = view.nodeEditor.input;
+      check(view.nodeEditor.node.paragraphEnd && !view.canvas.querySelector(".nmm-format-choice"),
+        "Ordinary heading child displayed an intrusive format control");
+      input.value = "Typed paragraph";
+      await view.nodeEditor.finish(true, undefined, true);
+      check(!view.canvas.querySelector(".nmm-format-choice"), "Committing ordinary text displayed a format control");
+      clickContext(view.cards.get(view.selected.values().next().value).querySelector(".nmm-title"));
+      (await menuItem("Markdown format")).click();
+      (await menuItem("List")).click();
+      await view.pending;
+      await until(() => view.nodeEditor?.node.text === "Typed paragraph", "Format conversion did not retain typed text");
+      check(view.nodeEditor.node.marker === "-", "List format was not saved");
+      await view.nodeEditor.finish(true, undefined, true);
+      title(view, "next").click();
+      check(!view.canvas.querySelector(".nmm-format-choice"), "Ordinary selection displayed a format control");
+      view.touchUI = true;
+      title(view, "body").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await until(() => view.nodeEditor?.input, "Body editor did not open");
+      input = view.nodeEditor.input;
+      input.value = "Edited body";
+      const add = view.toolbar.querySelector('[aria-label="Add child"]');
+      add.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true, cancelable: true }));
+      input.dispatchEvent(new FocusEvent("blur", { relatedTarget: null }));
+      add.click();
+      await view.pending;
+      await until(() => view.nodeEditor?.node.parent?.id === "body", "Touch add lost the body parent");
+      check(view.doc.resolve("body").text === "Edited body" && view.formatChoice?.restore,
+        "Touch insertion lost saved text or restoration choice");
+      input = view.nodeEditor.input;
+      input.value = "Keep this child text";
+      view.canvas.querySelector(".nmm-format-restore").dispatchEvent(new PointerEvent("pointerdown", {
+        pointerType: "touch", bubbles: true, cancelable: true,
+      }));
+      view.canvas.querySelector(".nmm-format-restore").click();
+      await until(() => view.nodeEditor?.node.paragraphEnd && view.nodeEditor.node.text === "Keep this child text",
+        "Restoration did not retain the new child as prose");
+      const body = view.doc.resolve("body");
+      check(body.paragraphEnd && view.nodeEditor.node.parent === body.parent, "Restoration did not make paragraph siblings");
+      await view.nodeEditor.finish(true, undefined, true);
+      check((await read()).includes("Edited body ^body\n\nKeep this child text"), "Restored prose was not written to Markdown");
+      await view.stepHistory(false);
+      check(view.doc.resolve("body").marker === "-" && view.doc.resolve("body").children[0].text === "Keep this child text",
+        "One undo did not recover the converted branch");
+      view.touchUI = false;
+    },
+
+    async "Choose and replace emoji markers in the node menu and undo exact Markdown"() {
+      const source = "# Root ^root\n\n- [ ] Read this node ^task\n  - Child ^child\n";
+      const { view, read } = await open("emoji markers", source);
+      const choose = async (category, label) => {
+        clickContext(title(view, "task"));
+        (await menuItem("Markers…")).click();
+        const row = [...document.querySelectorAll(".nmm-marker-menu-row")].find(item =>
+          item.querySelector(".menu-item-title")?.textContent === category);
+        check(row?.querySelectorAll("button").length >= 6, "Marker category did not expose its icon choices");
+        [...row.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === label).click();
+        await view.pending;
+      };
+      await choose("Priority", "\uD83D\uDD34 Highest");
+      await choose("Progress", "\uD83C\uDF13 Half complete");
+      await choose("Priority", "\uD83D\uDD35 Lowest");
+      check(await read() === source.replace("[ ] Read", "[ ] \uD83D\uDD35 \uD83C\uDF13 Read"), "Markers changed task syntax or neighboring content");
+      await until(() => card(view, "task").querySelector(".nmm-node-markers")?.textContent.includes("\uD83D\uDD35"),
+        "Saved marker did not render in the node corner");
+      check(!title(view, "task").textContent.includes("\uD83D\uDD35"), "Marker was duplicated in node text");
+      check(card(view, "task").querySelector(".nmm-task-checkbox") && view.selected.has(view.doc.resolve("task")),
+        "Marker replacement lost the task checkbox or selection");
+      await choose("Priority", "Remove priority");
+      check(view.doc.resolve("task").text === "[ ] \uD83C\uDF13 Read this node", "Removal changed another category");
+      for (let i = 0; i < 4; i++) await view.stepHistory(false);
+      check(await read() === source, "Marker undo did not restore exact Markdown");
+    },
+
+    async "Create a native Callout and edit its quoted lines in place"() {
+      const source = "# Root ^root\n\n- Parent ^parent\n- Next ^next\n";
+      const { view, read } = await open("Callout editing", source);
+      clickContext(title(view, "parent"));
+      (await menuItem("Add content")).click();
+      (await menuItem("Add Callout")).click();
+      (await menuItem("Warning")).click();
+      await view.pending;
+      await until(() => view.nodeEditor?.input, "Callout did not open in place");
+      const input = view.nodeEditor.input;
+      check(input.getAttribute("aria-label") === "Callout", "Callout editor has no specific label");
+      input.value = "> [!warning] Keep context\n> Read this branch";
+      input.setSelectionRange(input.value.length, input.value.length);
+      key(input, "Enter");
+      input.setRangeText("before reorganizing it.", input.selectionStart, input.selectionEnd, "end");
+      const text = input.value;
+      key(input, "Enter", { ctrlKey: true });
+      await view.pending;
+      const node = view.doc.nodes.find(node => node.calloutEnd);
+      check(node?.parent.id === "parent" && node.text === text && view.doc.nodes.length === 4,
+        "Callout line breaks created nodes or changed its contents");
+      const box = view.cards.get(node);
+      await until(() => box.querySelector('.callout[data-callout="warning"]'), "Native Callout did not render");
+      check((await read()).includes("  > Read this branch\n  > before reorganizing it."), "Quoted continuation was not stored");
+      const addChild = view.toolbar.querySelector('[aria-label="Add child"]');
+      check(addChild.disabled, "Callout allowed a structural child inside its quote");
+      box.querySelector(".nmm-title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await until(() => view.nodeEditor?.input, "Existing Callout did not reopen");
+      view.nodeEditor.input.value = "> [!success] Cancelled edit";
+      key(view.nodeEditor.input, "Escape");
+      check(view.doc.nodes.find(node => node.calloutEnd).text === text, "Escape saved the Callout draft");
+      await view.stepHistory(false);
+      check(view.doc.nodes.find(node => node.calloutEnd)?.text === "> [!warning]\n> New note", "Undo did not restore original Callout content");
+      await view.stepHistory(false);
+      check(await read() === source, "Creation undo did not restore exact Markdown");
+    },
+
+    async "Toggle a task in the map and undo the exact Markdown change"() {
+      const source = "# Root ^root\n\n- [ ] **Read this node** ^task\n  - Child ^child\n";
+      const { view, read } = await open("tasks", source);
+      await until(() => card(view, "task").querySelector("strong"), "Task Markdown did not render");
+      const checkbox = card(view, "task").querySelector(".nmm-task-checkbox");
+      check(!checkbox.checked && !title(view, "task").textContent.includes("[ ]"), "Task markup was not rendered as a checkbox");
+      checkbox.click();
+      await view.pending;
+      check(await read() === source.replace("[ ]", "[x]"), "Checkbox did not update Markdown");
+      check(card(view, "task").querySelector(".nmm-task-checkbox").checked, "Saved checkbox did not render checked");
+      await view.stepHistory(false);
+      check(await read() === source, "Task undo did not restore exact source");
+      title(view, "task").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      const editor = view.nodeEditor.input;
+      check(editor.value === "**Read this node**", "Task editor exposed checkbox markup as its title");
+      editor.value = "Updated task";
+      key(editor, "Tab");
+      await view.pending;
+      check(view.doc.resolve("task").text === "[ ] Updated task" && view.doc.resolve("task").children.length === 2,
+        "Editing a task removed its checkbox or misplaced the child");
+      key(view.nodeEditor.input, "Escape");
+    },
+
+    async "Create and edit a fenced code block in place with Enter and Tab"() {
+      const source = "# Root ^root\n\n- Parent ^parent\n- Next ^next\n";
+      const { view, read } = await open("code editing", source);
+      clickContext(title(view, "parent"));
+      (await menuItem("Add content")).click();
+      (await menuItem("Add code block")).click();
+      await view.pending;
+      await until(() => view.nodeEditor?.input, "New code did not open in place");
+      const input = view.nodeEditor.input;
+      check(input.getAttribute("aria-label") === "Code block", "Code uses the ordinary title editor instructions");
+      input.value = "```js\nconst x = 1;\n```";
+      const position = input.value.indexOf("\n```");
+      input.setSelectionRange(position, position);
+      key(input, "Enter");
+      key(input, "Tab");
+      input.setRangeText("print(x)", input.selectionStart, input.selectionEnd, "end");
+      const expected = input.value;
+      key(input, "Enter", { ctrlKey: true });
+      await view.pending;
+      const code = view.doc.nodes.find(node => node.codeEnd);
+      check(code?.parent === view.doc.resolve("parent") && view.doc.editorText(code) === expected,
+        "Code whitespace or parent changed while editing");
+      check(view.doc.nodes.length === 4 && (await read()).includes("    print(x)"), "Code keys created extra nodes or lost indentation");
+      await until(() => view.cards.get(code)?.querySelector("pre code"), "Saved code did not render");
+    },
+
     async "Apply theme heading styles and resize the card without editing Markdown"() {
       const source = "# Root ^root\n\n## **Child heading** ^child\n\nBody text. ^body\n";
       const { view, read } = await open("theme headings", source);
@@ -451,7 +710,7 @@
       context("start");
       check(card(view, "start").classList.contains("nmm-selected") &&
         hasItem("Edit") && hasItem("Cut") && hasItem("Copy") && !hasItem("Collapse all"), "Node menu mixed scopes or failed to select the node");
-      (await menuItem("Connected arrows…")).click();
+      (await menuItem("Connected arrows")).click();
       (await menuItem("Start → End")).click();
       check(hasItem("Change arrow start") && hasItem("Remove arrow"), "Connected arrow did not open its own actions");
       key(document.activeElement, "Escape");
@@ -734,8 +993,9 @@
       const { view, read, file } = await open("inline relation editors", source);
       const position = () => [...view.cards].map(([node, element]) => {
         const box = element.getBoundingClientRect();
-        return [node.id, box.left, box.top];
+        return [node.id, Math.round(box.left * 100) / 100, Math.round(box.top * 100) / 100];
       });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const before = JSON.stringify(position());
       const camera = JSON.stringify([view.pan, view.zoom]);
       const editArrow = async () => {
@@ -838,6 +1098,53 @@
       handle.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 19, clientX: x, clientY: y, bubbles: true }));
       await vault.modify(file, (await read()) + "\nExternal paragraph\n");
       await until(() => !view.summaryResize, "External note changes kept the range drag active");
+    },
+
+    async "Enter at H2, reveal the cursor path, and restore prior folds on reopening"() {
+      const source = "# Root ^root\n\n## First ^first\n\n- Branch ^branch\n  - Cursor node ^cursor\n    - Below cursor ^below\n\n## Second ^second\n\n- Other ^other\n";
+      const file = await create("initial heading folds", source);
+      await tab.setViewState({ type: "markdown", state: { file: file.path }, active: true });
+      tab.view.editor.setCursor({ line: 0, ch: 0 });
+      await plugin.open(file, tab);
+      let view = tab.view;
+      check(card(view, "first") && card(view, "second") && !card(view, "branch") && !card(view, "other"),
+        "First entry did not stop at H2");
+      await view.openMarkdown();
+      tab.view.editor.setCursor({ line: 5, ch: 0 });
+      await plugin.open(file, tab);
+      view = tab.view;
+      check(view.selected.has(view.doc.resolve("cursor")) && card(view, "cursor") && !card(view, "below") && !card(view, "other"),
+        "Cursor restoration did not reveal only the required path");
+      view.toggleFold(view.doc.resolve("second"));
+      await view.openMarkdown();
+      await tab.setViewState({ type: "empty", active: true });
+      await tab.setViewState({ type: "markdown", state: { file: file.path }, active: true });
+      tab.view.editor.setCursor({ line: 0, ch: 0 });
+      await plugin.open(file, tab);
+      view = tab.view;
+      check(card(view, "other") && card(view, "cursor") && !card(view, "below"), "Reopening reset remembered folds");
+      check(await vault.read(file) === source, "Opening added Markdown metadata");
+    },
+
+    async "Compact relation YAML preserves legacy readers, other properties, and exact undo"() {
+      const source = ["---", "tags: [example]", "mindmap-boundaries:", '  - label: ""',
+        '    members: ["left","right"]', "mindmap-summaries:", '  - "left, right -> summary"',
+        "---", "# Root ^root", "", "- Left ^left", "- Right ^right", "- Summary ^summary", ""].join("\n");
+      const { view, read } = await open("compact relation metadata", source);
+      await view.saveBoundary(view.doc, 0, "Shared scope");
+      const compact = await read();
+      check(compact.includes('  - {label: "Shared scope", members: ["left","right"]}') &&
+        compact.includes('  - "left, right -> summary"') && compact.includes("tags: [example]"),
+        "Compacting a Boundary changed other properties");
+      check(view.doc.boundaries[0].label === "Shared scope" && view.doc.boundaries[0].members.join() === "left,right",
+        "The compact Boundary lost its label or members");
+      await view.mutate(updated => updated.setRelations("mindmap-summaries", updated.summaries));
+      check((await read()).includes('  - "left,right -> summary"') &&
+        view.doc.summaries[0].members.join() === "left,right", "Compact summary IDs changed membership");
+      await view.stepHistory(false);
+      check(await read() === compact, "Undo did not restore exact compact YAML");
+      await view.stepHistory(false);
+      check(await read() === source, "Undo did not restore the original multiline metadata");
     },
 
     async "Put the mind map command next to the native Markdown modes"() {
@@ -953,7 +1260,7 @@
         more.click();
         const menuEntry = await hold(title(view, "branch"), "Move node");
         const labels = [...menuEntry.closest(".menu").querySelectorAll(".menu-item")].map(el => el.textContent.trim());
-        const order = ["Move node", "Add child", "Add sibling…", "Cut", "Copy"].map(label => labels.indexOf(label));
+        const order = ["Move node", "Add child", "Add sibling", "Cut", "Copy"].map(label => labels.indexOf(label));
         check(order.every((index, i) => index >= 0 && (!i || index > order[i - 1])), "Node actions are out of order: " + labels.join(", "));
         key(document.activeElement, "Escape");
         for (const [action, text] of [["Add child", "Mobile child"], ["Add sibling above", "Above"], ["Add sibling below", "Below"]]) {
@@ -1354,7 +1661,7 @@
       check([...view.selected][0]?.text === "Target", "Opening the map ignored the Markdown cursor");
       await until(() => !view.cameraPan, "Initial camera pan did not finish");
       const find = text => [...view.doc.nodes].find(node => node.text === text);
-      view.toggleFold(find("Branch"));
+      if (!view.collapsed.has(find("Branch").id ?? find("Branch").line)) view.toggleFold(find("Branch"));
       view.focusNode(find("Target"));
       await until(() => view.cards.get(find("Target")).querySelector(".nmm-node-text")?.textContent === "Target",
         "The target title did not finish rendering");
@@ -1480,6 +1787,7 @@
       await view.pending;
       check((await read()).includes("- Target ^target\n  - A ^a\n  - B ^b") &&
         view.undoStack.length === 1 && view.touchCancel.hidden, "Touch drop did not move both branches in one edit");
+      view.touchUI = false;
     },
 
     async "Return a desktop drag to its original node or cancel with Escape"() {
@@ -1579,6 +1887,8 @@
 
     async "Keep a node in place while editing and focus a new child"() {
       const { view, read } = await open("edit feedback", "# Root\n\n- A long title that makes the width visible ^work\n");
+      await until(() => title(view, "work").textContent.includes("A long title"), "Title did not finish rendering");
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const original = card(view, "work").getBoundingClientRect();
       key(title(view, "work"), "F2");
       const input = title(view, "work").querySelector("textarea");
@@ -1586,7 +1896,7 @@
       input.dispatchEvent(new Event("input"));
       const edited = card(view, "work").getBoundingClientRect();
       check(["x", "y", "width"].every(key => Math.abs(original[key] - edited[key]) <= 1),
-        "The card moved or resized in width while editing");
+        "The card moved or resized in width while editing: " + JSON.stringify({ before: original.toJSON(), after: edited.toJSON() }));
       key(input, "Tab");
       await view.pending;
       await until(() => document.activeElement?.matches(".nmm-inline-edit") &&
@@ -1605,7 +1915,7 @@
       ].join("\n");
       const { view, read } = await open("mixed Markdown", source);
       const nodes = [...view.cards.keys()].map(node => node.text);
-      check(nodes.join(",") === "Overview,First paragraph with **bold** and $x^2$.,Second paragraph.,Work,Child,Details,Keep",
+      check(nodes.join(",") === "Overview,First paragraph with **bold** and $x^2$.,Second paragraph.,Work,Child,Details,> [!note] Callout,````markdown\n- ````\n# Example only\n````,Keep",
         "Wrong nodes for mixed Markdown");
       await until(() => view.tree.querySelector("strong")?.textContent === "bold", "Inline Markdown did not render");
       check(view.tree.querySelector("tbody td")?.textContent.includes("Alpha") && await read() === source,
@@ -1676,7 +1986,7 @@
       check(await read() === source, "Opening the map rewrote the Markdown");
 
       clickContext(heading, ...center(heading));
-      (await menuItem("Add content…")).click();
+      (await menuItem("Add content")).click();
       (await menuItem("Add table")).click();
       await view.pending;
       const current = view.doc.resolve("heading");
@@ -1956,7 +2266,7 @@
       check(card(view, "depth-3")?.querySelector(".nmm-fold") && !card(view, "depth-4"),
         "Choosing level 3 should fold level 3 and hide its descendants");
       clickContext(view.canvas, ...center(view.canvas));
-      (await menuItem("Expand to level…")).click();
+      (await menuItem("Expand to level")).click();
       await choose(6);
       check(card(view, "depth-6")?.querySelector(".nmm-fold") && !card(view, "depth-7"),
         "Choosing level 6 should expand the earlier folds and stop at level 6");

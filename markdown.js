@@ -1,5 +1,158 @@
 "use strict";
 
+const MARKERS = [
+  {
+    "key": "rating",
+    "title": "Rating",
+    "options": [
+      [
+        "\ud83d\ude0d",
+        "Very good"
+      ],
+      [
+        "\ud83d\ude04",
+        "Good"
+      ],
+      [
+        "\ud83d\ude11",
+        "Neutral"
+      ],
+      [
+        "\ud83d\ude28",
+        "Poor"
+      ],
+      [
+        "\ud83d\ude31",
+        "Very poor"
+      ]
+    ]
+  },
+  {
+    "key": "priority",
+    "title": "Priority",
+    "options": [
+      [
+        "\ud83d\udd34",
+        "Highest"
+      ],
+      [
+        "\ud83d\udfe0",
+        "High"
+      ],
+      [
+        "\ud83d\udfe1",
+        "Medium"
+      ],
+      [
+        "\ud83d\udfe2",
+        "Low"
+      ],
+      [
+        "\ud83d\udd35",
+        "Lowest"
+      ]
+    ]
+  },
+  {
+    "key": "progress",
+    "title": "Progress",
+    "options": [
+      [
+        "\ud83c\udf11",
+        "Not started"
+      ],
+      [
+        "\ud83c\udf12",
+        "Early progress"
+      ],
+      [
+        "\ud83c\udf13",
+        "Half complete"
+      ],
+      [
+        "\ud83c\udf14",
+        "Mostly complete"
+      ],
+      [
+        "\ud83c\udf15",
+        "Complete"
+      ]
+    ]
+  },
+  {
+    "key": "status",
+    "title": "Status",
+    "options": [
+      [
+        "\u2705",
+        "Verified"
+      ],
+      [
+        "\u26a0\ufe0f",
+        "With reservations"
+      ],
+      [
+        "\u274c",
+        "Failed"
+      ],
+      [
+        "\ud83e\udd14",
+        "Needs thought"
+      ],
+      [
+        "\u2753",
+        "Unconfirmed"
+      ]
+    ]
+  },
+  {
+    "key": "number",
+    "title": "Number",
+    "options": [
+      [
+        "1\ufe0f\u20e3",
+        "1"
+      ],
+      [
+        "2\ufe0f\u20e3",
+        "2"
+      ],
+      [
+        "3\ufe0f\u20e3",
+        "3"
+      ],
+      [
+        "4\ufe0f\u20e3",
+        "4"
+      ],
+      [
+        "5\ufe0f\u20e3",
+        "5"
+      ],
+      [
+        "6\ufe0f\u20e3",
+        "6"
+      ],
+      [
+        "7\ufe0f\u20e3",
+        "7"
+      ],
+      [
+        "8\ufe0f\u20e3",
+        "8"
+      ],
+      [
+        "9\ufe0f\u20e3",
+        "9"
+      ],
+      [
+        "\ud83d\udd1f",
+        "10"
+      ]
+    ]
+  }
+];
+
 const ID = /^[a-zA-Z0-9-]+$/;
 const ARROWS = "mindmap-arrows";
 const SUMMARIES = "mindmap-summaries";
@@ -161,8 +314,14 @@ class Document {
         continue;
       }
       if (fenceLine) {
-        fence = fenceLine[1];
-        continue;
+        const indent = line.slice(0, line.length - trimmed.length);
+        while (items.length && width(indent) < items.at(-1).contentIndent) items.pop();
+        if (width(indent) >= (items.at(-1)?.contentIndent ?? 0) + 4) continue;
+        const node = this.readCode(index, [line, indent, "", "", trimmed], items.at(-1) || headings.at(-1));
+        if (node) {
+          index = node.codeEnd - 1;
+          continue;
+        }
       }
       const underline = !atx && !list && /^ {0,3}([=-])\1*[ \t]*$/.exec(this.lines[index + 1] || "");
       const setext = underline && /^([ ]{0,3})(\S.*)$/.exec(line);
@@ -182,16 +341,25 @@ class Document {
         const indent = width(list[1]);
         while (items.length && indent < items.at(-1).contentIndent) items.pop();
         if (!items.length && indent >= 4) continue;
-        const node = this.addNode(index, list, items.at(-1) || headings.at(-1), 0);
-        items.push(node);
         const listFence = /^(`{3,}|~{3,})/.exec(list[4]);
-        if (listFence) fence = listFence[1];
+        const listCallout = /^>\s*\[![^\]]+\]/.test(list[4]);
+        const node = listCallout && this.readCallout(index, list, items.at(-1) || headings.at(-1)) || listFence && this.readCode(index, list, items.at(-1) || headings.at(-1)) ||
+          this.addNode(index, list, items.at(-1) || headings.at(-1), 0);
+        items.push(node);
+        if (node.calloutEnd) index = node.calloutEnd - 1;
+        else if (node.codeEnd) index = node.codeEnd - 1;
+        else if (listFence) fence = listFence[1];
         else index = this.readDetail(node, index + 1) - 1;
         continue;
       }
       if (!trimmed) continue;
       const indent = line.slice(0, line.length - trimmed.length);
       while (items.length && width(indent) < items.at(-1).contentIndent) items.pop();
+      if (/^>\s*\[![^\]]+\]/.test(trimmed) && width(indent) < (items.at(-1)?.contentIndent ?? 0) + 4) {
+        const node = this.readCallout(index, [line, indent, "", "", trimmed], items.at(-1) || headings.at(-1));
+        index = node.calloutEnd - 1;
+        continue;
+      }
       const table = tableAt(this.lines, index, indent);
       if (table) {
         const idLine = this.lines[table.end]?.trim() === "" ? table.end + 1 : table.end;
@@ -227,7 +395,7 @@ class Document {
 
   addNode(line, match, parent, level, setext = false, block = {}) {
     const [, indent, marker, space, raw] = match;
-    const id = block.end ? block.id : BLOCK_ID.exec(raw);
+    const id = block.code ? undefined : block.end ? block.id : BLOCK_ID.exec(raw);
     const end = id && (!block.end || block.end === line + 1) ? id.index : raw.length;
     const title = raw.slice(0, end);
     const closing = level && !setext ? /[ \t]+#+[ \t]*$/.exec(title)?.[0] || "" : "";
@@ -243,6 +411,56 @@ class Document {
       if (this.byId.has(node.id)) this.duplicates.add(node.id);
       else this.byId.set(node.id, node);
     }
+    return node;
+  }
+
+  readCode(start, match, parent) {
+    const [, indent, marker, space, opening] = match;
+    const fence = /^(`{3,}|~{3,})(.*)$/.exec(opening);
+    if (!fence || (fence[1][0] === "`" && fence[2].includes("`"))) return;
+    const base = marker ? " ".repeat(width(indent + marker + space)) : indent;
+    let end = start + 1;
+    let closed = false;
+    for (; end < this.lines.length; end++) {
+      const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(this.lines[end].slice(base.length));
+      if (this.lines[end].startsWith(base) && closing && closing[1][0] === fence[1][0] &&
+          closing[1].length >= fence[1].length) {
+        end++;
+        closed = true;
+        break;
+      }
+      if (marker && this.lines[end].trim() && !this.lines[end].startsWith(base)) break;
+    }
+    const idLine = this.lines[end]?.trim() === "" ? end + 1 : end;
+    const id = closed && /^([ \t]*)\^([a-zA-Z0-9-]+)\s*$/.exec(this.lines[idLine] || "");
+    const blockId = id && width(id[1]) === width(base) ? id[2] : undefined;
+    const text = [opening, ...this.lines.slice(start + 1, end).map(line =>
+      line.startsWith(base) ? line.slice(base.length) : line)].join("\n");
+    const node = this.addNode(start, [match[0], indent, marker, space, text], parent, 0, false, { tableId: blockId, code: true });
+    node.codeSourceEnd = end;
+    node.codeEnd = blockId ? idLine + 1 : end;
+    node.codeIdLine = blockId ? idLine : undefined;
+    node.codeClosed = closed;
+    node.titleEnd = node.codeEnd;
+    return node;
+  }
+
+  readCallout(start, match, parent) {
+    const [, indent, marker, space, opening] = match;
+    const base = marker ? " ".repeat(width(indent + marker + space)) : indent;
+    let end = start + 1;
+    while (end < this.lines.length && this.lines[end].startsWith(base) &&
+        /^ {0,3}>/.test(this.lines[end].slice(base.length))) end++;
+    const idLine = this.lines[end]?.trim() === "" ? end + 1 : end;
+    const id = /^([ \t]*)\^([a-zA-Z0-9-]+)\s*$/.exec(this.lines[idLine] || "");
+    const blockId = id && width(id[1]) === width(base) ? id[2] : undefined;
+    const text = [opening, ...this.lines.slice(start + 1, end).map(line => line.slice(base.length))].join("\n");
+    const node = this.addNode(start, [match[0], indent, marker, space, text], parent, 0, false,
+      { tableId: blockId, code: true });
+    node.calloutSourceEnd = end;
+    node.calloutEnd = blockId ? idLine + 1 : end;
+    node.calloutIdLine = blockId ? idLine : undefined;
+    node.titleEnd = node.calloutEnd;
     return node;
   }
 
@@ -284,6 +502,33 @@ class Document {
   }
 
   rename(node, text) {
+    if (node.calloutEnd) {
+      const normalized = text.replace(/\r\n?/g, "\n").trimEnd();
+      const rows = normalized.split("\n");
+      const draft = new Document(normalized, this.parseYaml);
+      if (draft.nodes.length !== 1 || !draft.nodes[0].calloutEnd || draft.nodes[0].calloutSourceEnd !== rows.length ||
+          draft.nodes[0].id) throw new Error("Enter one Callout, beginning with > [!type], and prefix each body line with >.");
+      const base = node.marker ? " ".repeat(node.contentIndent) : node.indent;
+      const [first, ...body] = rows;
+      const last = node.calloutSourceEnd - 1;
+      this.replace(this.offsets[node.line], this.offsets[last] + this.lines[last].length,
+        [node.indent + node.marker + node.space + first, ...body.map(line => base + line)].join(this.eol));
+      return;
+    }
+    if (node.codeEnd) {
+      const normalized = text.replace(/\r\n?/g, "\n");
+      const draft = new Document(normalized, this.parseYaml);
+      if (draft.nodes.length !== 1 || !draft.nodes[0].codeEnd || !draft.nodes[0].codeClosed ||
+          draft.nodes[0].codeSourceEnd !== normalized.split("\n").length || draft.nodes[0].id) {
+        throw new Error("Enter one fenced code block, including its opening and closing fences.");
+      }
+      const [first, ...body] = normalized.split("\n");
+      const base = node.marker ? " ".repeat(node.contentIndent) : node.indent;
+      const rows = [node.indent + node.marker + node.space + first, ...body.map(line => base + line)];
+      const last = node.codeSourceEnd - 1;
+      this.replace(this.offsets[node.line], this.offsets[last] + this.lines[last].length, rows.join(this.eol));
+      return;
+    }
     if (node.tableEnd) throw new Error("Edit the table cells directly.");
     const [first, ...detail] = text.replace(/\r\n?/g, "\n").trimEnd().split("\n");
     if (!first.trim() || /(?:^|\s)\^[a-zA-Z0-9-]+\s*$/.test(first)) {
@@ -326,6 +571,91 @@ class Document {
     }
   }
 
+  markerContent(node) {
+    const task = !node.heading && node.marker && /^\[[ xX]\][ \t]+/.exec(node.text)?.[0] || "";
+    let text = node.text.slice(task.length);
+    const symbols = [];
+    const options = MARKERS.flatMap(group => group.options);
+    while (text) {
+      const token = /^([^ \t]+)(?:[ \t]+|$)/.exec(text);
+      if (!token) break;
+      const normalized = token[1].replace(/[\uFE0E\uFE0F]/g, "");
+      const option = options.find(([value]) => value.replace(/[\uFE0E\uFE0F]/g, "") === normalized);
+      if (!option) break;
+      symbols.push({ symbol: token[1], label: option[1] });
+      text = text.slice(token[0].length);
+    }
+    return { text, symbols, prefix: node.text.slice(task.length, node.text.length - text.length) };
+  }
+
+  setMarker(node, category, symbol) {
+    const group = MARKERS.find(entry => entry.key === category);
+    if (!group || (symbol !== null && !group.options.some(([value]) => value === symbol))) {
+      throw new Error("Invalid node marker.");
+    }
+    if (node.tableEnd || node.codeEnd || node.calloutEnd) throw new Error("Select a heading, paragraph, or list node.");
+    const task = !node.heading && node.marker && /^\[[ xX]\][ \t]+/.exec(node.text)?.[0] || "";
+    const text = node.text.slice(task.length);
+    const normalize = value => value.replace(/[\uFE0E\uFE0F]/g, "");
+    const symbols = MARKERS.flatMap(entry => entry.options.map(([value]) => value));
+    const tokens = text.split(/([ \t]+)/);
+    const prefix = [];
+    let index = 0;
+    while (index + 1 < tokens.length && symbols.some(value => normalize(value) === normalize(tokens[index]))) {
+      prefix.push(tokens[index], tokens[index + 1]);
+      index += 2;
+    }
+    const own = value => group.options.some(([option]) => normalize(option) === normalize(value));
+    const position = prefix.findIndex((value, i) => i % 2 === 0 && own(value));
+    const retained = [];
+    for (let i = 0; i < prefix.length; i += 2) {
+      if (own(prefix[i])) {
+        if (symbol !== null && i === position) retained.push(symbol, prefix[i + 1]);
+      } else retained.push(prefix[i], prefix[i + 1]);
+    }
+    if (symbol !== null && position < 0) retained.push(symbol, " ");
+    const updated = task + retained.join("") + tokens.slice(index).join("");
+    if (updated === node.text) return;
+    const start = this.offsets[node.line] + node.indent.length + node.marker.length + node.space.length;
+    this.replace(start, start + node.text.length, updated);
+  }
+
+  setTask(node, enabled) {
+    if (node.heading || !node.marker || node.codeEnd || node.calloutEnd) throw new Error("Tasks use Markdown list items.");
+    const task = /^\[([ xX])\][ \t]+/.exec(node.text);
+    const text = enabled ? "[ ] " + (task ? node.text.slice(task[0].length) : node.text) :
+      task ? node.text.slice(task[0].length) : node.text;
+    this.rename(node, [text, ...node.detail].join("\n"));
+  }
+
+  toggleTask(node) {
+    const task = /^\[([ xX])\][ \t]+/.exec(node.text);
+    if (node.heading || !node.marker || node.codeEnd || node.calloutEnd || !task) throw new Error("Select a task list item.");
+    const offset = this.offsets[node.line] + node.indent.length + node.marker.length + node.space.length + 1;
+    this.replace(offset, offset + 1, task[1] === " " ? "x" : " ");
+  }
+
+  addCode(node) {
+    const base = node.heading ? "" : " ".repeat(node.contentIndent);
+    const line = node.paragraphEnd || node.tableEnd || node.codeEnd || node.calloutEnd ? this.branchEnd(node) : this.childLine(node);
+    const indent = node.paragraphEnd || node.tableEnd || node.codeEnd || node.calloutEnd ? node.indent : base;
+    const before = this.lines[line - 1]?.trim() ? this.eol : "";
+    const after = this.lines[line]?.trim() ? this.eol : "";
+    return this.insertAt(line, before + ["```text", "Code", "```"].map(row => indent + row).join(this.eol) + after) +
+      (before ? 1 : 0);
+  }
+
+  addCallout(node, type = "note") {
+    if (!/^[a-zA-Z0-9-]+$/.test(type)) throw new Error("Invalid Callout type.");
+    const leaf = node.paragraphEnd || node.tableEnd || node.codeEnd || node.calloutEnd;
+    const line = leaf ? this.branchEnd(node) : this.childLine(node);
+    const indent = leaf ? node.indent : node.heading ? "" : " ".repeat(node.contentIndent);
+    const before = this.lines[line - 1]?.trim() ? this.eol : "";
+    const after = this.lines[line]?.trim() ? this.eol : "";
+    const rows = ["> [!" + type + "]", "> " + "New note"];
+    return this.insertAt(line, before + rows.map(row => indent + row).join(this.eol) + after) + (before ? 1 : 0);
+  }
+
   newId() {
     let id;
     do {
@@ -340,10 +670,13 @@ class Document {
       if (this.duplicates.has(node.id)) throw new Error("Duplicate block ID: " + node.id);
       return node.id;
     }
+    if (node.codeEnd && !node.codeClosed) throw new Error("Close the code fence before linking this block.");
     node.id = this.newId();
-    if (node.tableEnd) {
-      const after = this.lines[node.tableEnd]?.trim() ? this.eol : "";
-      this.insertAt(node.tableEnd, this.eol + node.indent + "^" + node.id + after);
+    if (node.tableEnd || node.codeEnd || node.calloutEnd) {
+      const end = node.tableEnd || node.codeEnd || node.calloutEnd;
+      const after = this.lines[end]?.trim() ? this.eol : "";
+      const indent = (node.codeEnd || node.calloutEnd) && node.marker ? " ".repeat(node.contentIndent) : node.indent;
+      this.insertAt(end, this.eol + indent + "^" + node.id + after);
       return node.id;
     }
     const line = node.paragraphEnd ? node.paragraphEnd - 1 : node.line;
@@ -359,10 +692,10 @@ class Document {
       const ids = members || [source];
       if (!ids.length || !ids.every(id => typeof id === "string" && ID.test(id)) ||
           (key !== BOUNDARIES && !ID.test(target))) throw new Error("Invalid block ID.");
-      if (key === BOUNDARIES) return "  - label: " + JSON.stringify(label) + this.eol +
-        "    members: " + JSON.stringify(ids);
+      if (key === BOUNDARIES) return "  - {label: " + JSON.stringify(label) +
+        ", members: " + JSON.stringify(ids) + "}";
       if (key === ARROWS && label) return "  - " + JSON.stringify({ from: source, to: target, label });
-      const left = members?.length === 1 ? "[" + members[0] + "]" : ids.join(", ");
+      const left = members?.length === 1 ? "[" + members[0] + "]" : ids.join(",");
       return '  - "' + left + " -> " + target + '"';
     })] : [];
     const body = lines.length ? lines.join(this.eol) + this.eol : "";
@@ -422,6 +755,8 @@ class Document {
   }
 
   childLine(node) {
+    if (node.calloutEnd) throw new Error("A Callout is a content block. Add a sibling node.");
+    if (node.codeEnd) throw new Error("A code block cannot contain child nodes.");
     if (node.tableEnd) throw new Error("A table cannot contain child nodes.");
     if (node.paragraphEnd) throw new Error("A paragraph cannot contain child nodes. Add a sibling or use a list item for a branch.");
     const child = node.children[0];
@@ -433,7 +768,7 @@ class Document {
     return this.listEnd(node);
   }
 
-  addChild(node, text, id) {
+  addChild(node, text, id, marker = "-") {
     if (node.paragraphEnd) {
       // A Markdown list item can carry the prose and own a nested list.
       const indent = node.indent;
@@ -449,9 +784,9 @@ class Document {
     const indent = node.heading ? "" : " ".repeat(node.contentIndent);
     const separate = node.heading && this.lines[line - 1]?.trim();
     const first = node.children[0];
-    const beforeBlock = first?.paragraphEnd || first?.tableEnd;
+    const beforeBlock = first?.paragraphEnd || first?.tableEnd || first?.codeEnd || first?.calloutEnd;
     return this.insertAt(line, (separate ? this.eol : "") +
-      indent + "- " + text + (id ? " ^" + id : "") + (beforeBlock ? this.eol : "")) + (separate ? 1 : 0);
+      indent + marker + " " + text + (id ? " ^" + id : "") + (beforeBlock ? this.eol : "")) + (separate ? 1 : 0);
   }
 
   addSibling(node, before, text) {
@@ -465,11 +800,130 @@ class Document {
     } else {
       const line = before ? node.line : this.branchEnd(node);
       const marker = /^\d/.test(node.marker) ? "1" + node.marker.at(-1) : node.marker || "-";
-      const standalone = node.paragraphEnd || node.tableEnd;
+      const standalone = node.paragraphEnd || node.tableEnd || node.codeEnd || node.calloutEnd;
       const blank = standalone && !before ? this.eol : "";
       return this.insertAt(line, blank + node.indent + marker + " " + text +
         (standalone && before ? this.eol : "")) + (blank ? 1 : 0);
     }
+  }
+
+  nodeFormat(node) {
+    return node.heading ? "h" + node.level : node.paragraphEnd ? "paragraph" : "list";
+  }
+
+  insertNode(node, placement, text) {
+    if (placement === "child") {
+      if (!node.heading) {
+        const first = node.children.find(child => child.marker && !this.summaries.some(entry => entry.target === child.id));
+        const model = first || node;
+        const task = model.marker && /^\[[ xX]\][ \t]+/.test(model.text);
+        const marker = /^\d/.test(model.marker) ? "1" + model.marker.at(-1) : model.marker || "-";
+        return this.addChild(node, (task ? "[ ] " : "") + text, undefined, marker);
+      }
+      const targets = new Set(this.summaries.map(entry => entry.target));
+      const first = node.children.find(child => !targets.has(child.id));
+      const format = first && !first.tableEnd && !first.codeEnd && !first.calloutEnd ?
+        this.nodeFormat(first) : !first && node.level === 1 ? "h2" : "paragraph";
+      if (format === "list") {
+        const task = /^\[[ xX]\][ \t]+/.test(first.text);
+        const marker = /^\d/.test(first.marker) ? "1" + first.marker.at(-1) : first.marker;
+        return this.addChild(node, (task ? "[ ] " : "") + text, undefined, marker);
+      }
+      const line = first?.line ?? this.childLine(node);
+      return this.insertTextBlock(line, node.indent, format, text);
+    }
+    if (!node.paragraphEnd) {
+      const task = !node.heading && /^\[[ xX]\][ \t]+/.exec(node.text)?.[0];
+      return this.addSibling(node, placement === "above", (task ? "[ ] " : "") + text);
+    }
+    return this.insertTextBlock(placement === "above" ? node.line : this.branchEnd(node),
+      node.indent, "paragraph", text);
+  }
+
+  insertTextBlock(line, indent, format, text) {
+    const prefix = this.lines[line - 1]?.trim() ? this.eol : "";
+    const suffix = this.lines[line]?.trim() ? this.eol : "";
+    const marker = format.startsWith("h") ? "#".repeat(Number(format.slice(1))) + " " : "";
+    return this.insertAt(line, prefix + indent + marker + text + suffix) + (prefix ? 1 : 0);
+  }
+
+  formatOptions(node, headings = false) {
+    if (node.children.length || node.tables.length || node.tableEnd || node.codeEnd || node.calloutEnd ||
+        /^\[[ xX]\][ \t]+/.test(node.text) || this.hasUnrepresentedContent(node)) return [];
+    if (node.heading && !headings) return [];
+    const formats = ["paragraph", "list"];
+    if (headings && (!node.parent || node.parent.heading)) {
+      const level = node.parent ? node.parent.level + 1 : node.level || 1;
+      if (level <= 6) formats.unshift("h" + level);
+    }
+    return formats.filter(format => {
+      const draft = new Document(this.source, this.parseYaml);
+      try {
+        draft.convertFormat(draft.nodes.find(item => item.line === node.line), format);
+        return true;
+      } catch { return false; }
+    });
+  }
+
+  validateFormats(source, parents = new Map()) {
+    const draft = new Document(source, this.parseYaml);
+    const mapped = new Map();
+    if (draft.nodes.length !== this.nodes.length) throw new Error("This format would change nearby Markdown blocks.");
+    for (const [index, original] of this.nodes.entries()) {
+      const current = draft.nodes[index];
+      mapped.set(original, current);
+      const parent = parents.has(original) ? parents.get(original) : original.parent;
+      if (current.id !== original.id || draft.editorText(current) !== this.editorText(original) ||
+          current.parent !== mapped.get(parent)) {
+        throw new Error("This format cannot preserve the Markdown hierarchy here.");
+      }
+    }
+    return draft;
+  }
+
+  convertFormat(node, format) {
+    if (!node || node.children.length || node.tables.length || node.tableEnd || node.codeEnd || node.calloutEnd ||
+        /^\[[ xX]\][ \t]+/.test(node.text) || this.hasUnrepresentedContent(node)) {
+      throw new Error("Change the format of an ordinary leaf text node.");
+    }
+    if (format === this.nodeFormat(node)) return node.line;
+    if (!["paragraph", "list"].includes(format) && !/^h[1-6]$/.test(format)) throw new Error("Unknown node format.");
+    const rows = this.editorText(node).split("\n");
+    const indent = node.indent;
+    const marker = format === "list" ? "- " : format.startsWith("h") ? "#".repeat(Number(format.slice(1))) + " " : "";
+    const id = node.id ? " ^" + node.id : "";
+    const body = rows.map((row, index) => indent + (index ? format === "list" ? "  " : "" : marker) + row +
+      (id && (format === "paragraph" ? index === rows.length - 1 : index === 0) ? id : "")).join(this.eol);
+    const end = node.paragraphEnd ?? node.titleEnd;
+    const last = node.detailRange?.[1] ?? end;
+    const prefix = this.lines[node.line - 1]?.trim() ? this.eol : "";
+    const suffix = this.lines[last]?.trim() ? this.eol : "";
+    const source = this.source.slice(0, this.offsets[node.line]) + prefix + body + this.eol + suffix +
+      this.source.slice(this.offsets[last]);
+    const draft = this.validateFormats(source);
+    const current = draft.nodes[this.nodes.indexOf(node)];
+    if (draft.nodeFormat(current) !== format) throw new Error("This format cannot be represented here.");
+    this.replaceWith(source);
+    return current.line;
+  }
+
+  restoreParagraph(child) {
+    const parent = child?.parent;
+    if (!parent?.marker || parent.children.length !== 1 || parent.children[0] !== child || child.children.length ||
+        parent.tables.length || child.tables.length || child.heading || child.tableEnd || child.codeEnd || child.calloutEnd ||
+        this.hasUnrepresentedContent(parent)) throw new Error("Restore while the converted parent still has only this text child.");
+    const prose = node => this.editorText(node).split("\n").map((row, index, rows) => parent.indent + row +
+      (node.id && index === rows.length - 1 ? " ^" + node.id : "")).join(this.eol);
+    const end = this.branchEnd(parent);
+    const source = this.source.slice(0, this.offsets[parent.line]) +
+      (this.lines[parent.line - 1]?.trim() ? this.eol : "") + prose(parent) + this.eol + this.eol +
+      prose(child) + this.eol + (this.lines[end]?.trim() ? this.eol : "") + this.source.slice(this.offsets[end]);
+    const draft = this.validateFormats(source, new Map([[child, parent.parent]]));
+    const restored = draft.nodes[this.nodes.indexOf(parent)];
+    const current = draft.nodes[this.nodes.indexOf(child)];
+    if (!restored.paragraphEnd || !current.paragraphEnd) throw new Error("The restored blocks must be paragraphs.");
+    this.replaceWith(source);
+    return current.line;
   }
 
   addSummary(node, text) {
@@ -515,7 +969,7 @@ class Document {
   }
 
   addTable(node) {
-    if (node.paragraphEnd || node.tableEnd) throw new Error("Insert a table under a heading or in a list item.");
+    if (node.paragraphEnd || node.tableEnd || node.codeEnd || node.calloutEnd) throw new Error("Insert a table under a heading or in a list item.");
     const indent = node.heading ? "" : " ".repeat(node.contentIndent);
     const line = node.heading
       ? node.children.find(child => child.heading)?.line ?? Math.min(this.headingEnd(node),
@@ -533,7 +987,7 @@ class Document {
   }
 
   imageEmbeds(node) {
-    if (node.tableEnd) return [];
+    if (node.tableEnd || node.codeEnd || node.calloutEnd) return [];
     const pattern = /`+[^\n]*?`+|\\[^\n]|!\[\[([^\]\n]+)\]\]|!\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))+\)/g;
     const lines = [node.line, ...node.detail.map((_, index) => node.detailRange[0] + index)];
     return lines.flatMap(line => {
@@ -562,7 +1016,7 @@ class Document {
   }
 
   branchEnd(node) {
-    return node.heading ? this.headingEnd(node) : node.paragraphEnd ?? node.tableEnd ?? this.listEnd(node);
+    return node.heading ? this.headingEnd(node) : node.paragraphEnd ?? node.tableEnd ?? node.codeEnd ?? node.calloutEnd ?? this.listEnd(node);
   }
 
   hasUnrepresentedContent(node) {
@@ -633,7 +1087,7 @@ class Document {
   }
 
   nodeRanges(node) {
-    const ranges = [[node.line, node.paragraphEnd ?? node.tableEnd ?? node.titleEnd]];
+    const ranges = [[node.line, node.paragraphEnd ?? node.tableEnd ?? node.codeEnd ?? node.calloutEnd ?? node.titleEnd]];
     if (!node.paragraphEnd && node.detailRange) ranges.push(node.detailRange);
     if (!node.tableEnd) for (const table of node.tables) ranges.push([table.start, table.end]);
     return ranges.sort(([a], [b]) => a - b);
@@ -654,6 +1108,16 @@ class Document {
       for (const [start, end] of this.nodeRanges(node)) {
         if (start > node.titleEnd && branch.rows.at(-1)?.trim()) branch.rows.push("");
         if (node.paragraphEnd) copy.paragraphEnd = line + end - start;
+        if (node.calloutEnd) {
+          copy.calloutEnd = line + end - start;
+          copy.calloutSourceEnd = line + node.calloutSourceEnd - start;
+          if (node.calloutIdLine !== undefined) copy.calloutIdLine = line + node.calloutIdLine - start;
+        }
+        if (node.codeEnd) {
+          copy.codeEnd = line + end - start;
+          copy.codeSourceEnd = line + node.codeSourceEnd - start;
+          if (node.codeIdLine !== undefined) copy.codeIdLine = line + node.codeIdLine - start;
+        }
         if (node.tableEnd) {
           copy.tableEnd = line + end - start;
           if (node.tableIdLine !== undefined) copy.tableIdLine = line + node.tableIdLine - start;
@@ -704,8 +1168,8 @@ class Document {
       const byLine = new Map(branch.nodes.map(node => [node.line, node]));
       const paragraphEnds = new Map(branch.nodes.filter(node => node.paragraphEnd && node.paragraphEnd > node.line + 1)
         .map(node => [node.paragraphEnd - 1, node]));
-      const tableIds = new Map(branch.nodes.filter(node => node.tableIdLine !== undefined)
-        .map(node => [node.tableIdLine, node]));
+      const tableIds = new Map(branch.nodes.filter(node => node.tableIdLine !== undefined || node.codeIdLine !== undefined || node.calloutIdLine !== undefined)
+        .map(node => [node.tableIdLine ?? node.codeIdLine ?? node.calloutIdLine, node]));
       const unreferencedTableEnds = new Map(branch.nodes.filter(node => node.tableEnd && !node.id &&
         (node !== root || !target.heading)).map(node => [node.tableEnd - 1, node]));
       const pasted = new Map();
@@ -714,7 +1178,7 @@ class Document {
         const line = branch.start + index;
         const node = byLine.get(line);
         if (!node && byLine.get(line - 1)?.setext) continue;
-        if ((node?.paragraphEnd || node?.tableEnd) && rows.at(-1)?.trim()) rows.push("");
+        if ((node?.paragraphEnd || node?.tableEnd || node?.codeEnd || node?.calloutEnd) && rows.at(-1)?.trim()) rows.push("");
         if (node?.heading) {
           headingIndent = node === root ? 0 : pasted.get(node.parent).indent + 2;
         }
@@ -731,7 +1195,7 @@ class Document {
           const id = clipboard.cut && !this.reservedIds.has(node.id) ? node.id : this.newId();
           this.reservedIds.add(id);
           if (!ids.has(node.id)) ids.set(node.id, id);
-          if (!node.tableEnd && (!node.paragraphEnd || node.paragraphEnd === node.line + 1)) {
+          if (!node.tableEnd && !node.codeEnd && !node.calloutEnd && (!node.paragraphEnd || node.paragraphEnd === node.line + 1)) {
             if (!node.heading) value = value.replace(/\s+\^[a-zA-Z0-9-]+\s*$/, "");
             value += " ^" + id;
           }
@@ -755,7 +1219,7 @@ class Document {
     }
     const line = this.childLine(target);
     const firstRoot = clipboard.branches[0].nodes[0];
-    const blank = this.lines[line - 1]?.trim() && (target.heading || firstRoot.paragraphEnd || firstRoot.tableEnd);
+    const blank = this.lines[line - 1]?.trim() && (target.heading || firstRoot.paragraphEnd || firstRoot.tableEnd || firstRoot.codeEnd || firstRoot.calloutEnd);
     const first = this.insertAt(line, (blank ? this.eol : "") + rows.join(this.eol)) + (blank ? 1 : 0);
     const draft = new Document(this.result(), this.parseYaml);
     const inserted = new Map(draft.nodes.map(node => [node.line, node]));
@@ -851,7 +1315,7 @@ class Document {
     const parent = placement === "child" ? target : target.parent;
     const to = siblings(parent);
     const expected = to.filter(item => item !== node);
-    const promote = !node.heading && !node.paragraphEnd && !node.tableEnd && target.heading && placement !== "child";
+    const promote = !node.heading && !node.paragraphEnd && !node.tableEnd && !node.codeEnd && !node.calloutEnd && target.heading && placement !== "child";
     const index = placement === "child" ? (node.heading ? expected.findIndex(item => item.heading) : 0) :
       expected.indexOf(target) + (placement === "after" ? 1 : 0);
     expected.splice(index < 0 ? expected.length : index, 0, node);
@@ -875,6 +1339,8 @@ class Document {
         return item.heading === (prior.heading || (prior === node && promote)) &&
           Boolean(item.paragraphEnd) === Boolean(prior.paragraphEnd) &&
           Boolean(item.tableEnd) === Boolean(prior.tableEnd) &&
+          Boolean(item.codeEnd) === Boolean(prior.codeEnd) &&
+          Boolean(item.calloutEnd) === Boolean(prior.calloutEnd) &&
           (item.id === prior.id || prior === node && node.tableEnd && !node.id) && item.text === prior.text &&
           (!prior.paragraphEnd || item.detail.join("\n") === prior.detail.join("\n")) &&
           (prior !== node || item.line === line) && matches(item.children, children);
@@ -931,10 +1397,10 @@ class Document {
       moved.unshift("#".repeat(target.level) + " " + node.raw);
     }
     if (line !== start && line !== end && this.lines[line]?.trim() &&
-        (node.paragraphEnd || node.tableEnd || (placement === "before" && (target.paragraphEnd || target.tableEnd)) ||
-          (placement === "child" && (target.children[0]?.paragraphEnd || target.children[0]?.tableEnd)))) moved.push("");
+        (node.paragraphEnd || node.tableEnd || node.codeEnd || node.calloutEnd || (placement === "before" && (target.paragraphEnd || target.tableEnd || target.codeEnd || target.calloutEnd)) ||
+          (placement === "child" && (target.children[0]?.paragraphEnd || target.children[0]?.tableEnd || target.children[0]?.codeEnd || target.children[0]?.calloutEnd)))) moved.push("");
     return this.relocate(start, end, line, moved,
-      target.heading || !!node.paragraphEnd || !!node.tableEnd || !!target.paragraphEnd || !!target.tableEnd);
+      target.heading || !!node.paragraphEnd || !!node.tableEnd || !!node.codeEnd || !!node.calloutEnd || !!target.paragraphEnd || !!target.tableEnd || !!target.codeEnd || !!target.calloutEnd);
   }
 
   relocate(start, end, line, rows, separate) {
@@ -1020,4 +1486,4 @@ function boundaryComponents(nodes) {
   return [...components.values()];
 }
 
-module.exports = { Document, ARROWS, SUMMARIES, BOUNDARIES, cellText, commonAncestor, boundaryComponents, selectionRoots };
+module.exports = { MARKERS, Document, ARROWS, SUMMARIES, BOUNDARIES, cellText, commonAncestor, boundaryComponents, selectionRoots };

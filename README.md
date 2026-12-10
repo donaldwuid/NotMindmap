@@ -23,6 +23,9 @@ Along with smooth everyday mind map editing, here’s what stands out.
 - **Boundaries.** Group related nodes and label what they have in common. The boundary follows its member nodes as the map lays them out.
 
   ![Create a boundary, then edit and save its label](assets/features/boundaries.gif)
+- **Node markers.** Mark ratings, priorities, progress, verification status, and numbered steps with prominent corner icons whose emoji stay directly in the Markdown text. Click an icon to replace or remove it.
+  ![Add a node marker, replace it from the corner icon, and track progress](assets/features/markers.gif)
+- **Tasks, Callouts, and code blocks.** Check off tasks, keep warnings and explanations in native Obsidian Callouts, and edit fenced code in place with whitespace preserved. All are stored directly in the note body.
 - **Reference previews.** Read a linked note or passage beside the map, with a table of contents for navigating the reference.
 
   ![Reference previews demo](assets/features/reference-preview.gif)
@@ -40,7 +43,7 @@ You can also copy `main.js`, `manifest.json`, and `styles.css` from the GitHub r
 
 Open a Markdown note (or copy [the demo note](Demo.md) into your vault), then choose **Mindmap Mode (by NotMindmap)** from the note menu or **NotMindmap: Mindmap Mode** from the command palette. Use the **Back to Markdown** button in the toolbar to switch back.
 
-Use the toolbar to add a child or sibling, including while editing a node. On mobile, double-tap node text to edit or press and hold for more actions. Tap away to save an edit. Use the chevron next to **Expand all** to show a fixed number of levels.
+Use the toolbar to add a child or sibling, including while editing a node. New nodes follow the surrounding headings, paragraphs, or lists. Use the node menu to change a text node’s Markdown format. Adding a child to prose converts the parent to a list, with a temporary restore icon at the child’s lower-left edge that places the child below as another paragraph. On mobile, double-tap node text to edit or press and hold for more actions. Tap away to save an edit. Use the chevron next to **Expand all** to show a fixed number of levels.
 
 See [development and testing](tests/README.md) to build NotMindmap from a checkout and run its regression tests.
 

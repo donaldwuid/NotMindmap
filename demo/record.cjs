@@ -18,7 +18,7 @@ const { values, positionals } = parseArgs({
   },
 });
 const root = path.join(__dirname, "..");
-const features = ["focus", "summaries", "cross-links", "boundaries", "reference-preview", "tables"];
+const features = ["focus", "summaries", "cross-links", "boundaries", "markers", "reference-preview", "tables"];
 const selected = [...new Set(positionals.length ? positionals : [...features, "hero"])];
 const assets = selected.map(scene => scene === "hero" ? "assets/demo.png" : `assets/features/${scene}.gif`);
 assert(values["vault-path"], "Pass --vault-path for the dedicated public demo vault.");
@@ -92,7 +92,7 @@ const publicNoteNames = new Set([...features, "hero", "Linked note"].map(name =>
 publicNoteNames.add("Lenna.png");
 const working = fs.mkdtempSync(path.join(os.tmpdir(), "notmindmap-demo-"));
 const fps = 10;
-const frameCount = 20;
+
 
 async function record() {
   if (values.commit) {
@@ -276,6 +276,8 @@ async function record() {
 
       const width = 760;
       const height = await evaluate(`nmmDemoScenes[${JSON.stringify(scene)}].height ?? 360`);
+      const frameCount = await evaluate(`nmmDemoScenes[${JSON.stringify(scene)}].frames`);
+      assert(Number.isInteger(frameCount) && frameCount > 0, "Each demo scene needs a frame count.");
       await size(width, height);
       await show(scene, "notmindmap");
       const steps = await evaluate(`(async () => {
@@ -295,7 +297,7 @@ async function record() {
           const state = nmmDemo;
           const typing = state.typing;
           if (typing && ${frame} >= typing.start) {
-            const progress = Math.min(1, (${frame} - typing.start + 1) / 4);
+            const progress = Math.min(1, (${frame} - typing.start + 1) / 8);
             typing.input.value = typing.text.slice(0, Math.ceil(typing.text.length * progress));
             typing.input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
             if (progress === 1) state.typing = null;
@@ -314,7 +316,7 @@ async function record() {
               const x = box.left + box.width / 2, y = box.top + box.height / 2;
               if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) throw new Error("Action target is outside the capture.");
               Object.assign(nmmDemo.cursor.style, { left: x + "px", top: y + "px", display: "block" });
-                            return new Promise(resolve => nmmDemo.target = { click() { element.click(); resolve(); } });
+              return new Promise(resolve => nmmDemo.target = { click() { element.click(); resolve(); } });
             }, (input, text) => {
               nmmDemo.cursor.style.display = "none";
               input.spellcheck = false;

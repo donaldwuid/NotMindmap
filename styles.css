@@ -616,8 +616,8 @@
 .nmm-bracket { stroke: var(--nmm-summary); stroke-width: 2; }
 .nmm-arrow-hit { pointer-events: stroke; cursor: pointer; stroke: transparent; stroke-width: 12; outline: none; }
 .nmm-arrow.nmm-arrow-active { stroke-width: 2.4; }
-.nmm-arrow-overlay { z-index: 2; }
-.nmm-arrow-handles { z-index: 4; }
+.nmm-arrow-overlay { z-index: 12; }
+.nmm-arrow-handles { z-index: 14; }
 .nmm-arrow-handle {
   fill: var(--nmm-surface);
   stroke: var(--nmm-arrow);
@@ -626,7 +626,7 @@
   cursor: grab;
   touch-action: none;
 }
-.nmm-arrow-labels { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.nmm-arrow-labels { position: absolute; inset: 0; z-index: 13; pointer-events: none; }
 .nmm-arrow-labels .nmm-arrow-label {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -750,3 +750,134 @@
 .nmm-summary-handle[data-side="top"] { top: 0; }
 .nmm-summary-handle[data-side="bottom"] { top: 100%; }
 .nmm-touch .nmm-summary-range .nmm-summary-handle { width: 22px; height: 22px; }
+
+.nmm-task-checkbox { flex: 0 0 auto; cursor: pointer; accent-color: var(--interactive-accent); }
+.nmm-code-card .nmm-node-text pre {
+  max-height: 55vh;
+  max-width: 100%;
+  overflow: auto;
+  white-space: pre;
+}
+.nmm-code-card .nmm-inline-edit {
+  max-height: 55vh;
+  overflow: auto;
+  font-family: var(--font-monospace);
+  white-space: pre;
+  tab-size: 2;
+}
+
+.nmm-format-choice {
+  position: absolute;
+  top: calc(100% + 1px);
+  left: 7px;
+  z-index: 5;
+  display: flex;
+  gap: 0;
+  isolation: isolate;
+}
+.nmm-format-choice button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 23px;
+  height: 19px;
+  min-height: 19px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-top: 0;
+  border-radius: 0 0 6px 6px;
+  background: color-mix(in srgb, var(--interactive-accent) 9%, var(--background-primary));
+  color: var(--text-muted);
+  box-shadow: none;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.nmm-format-choice button + button { margin-left: -1px; }
+.nmm-format-choice button:hover {
+  color: var(--text-normal);
+  background: color-mix(in srgb, var(--interactive-accent) 16%, var(--background-primary));
+}
+.nmm-format-choice button .svg-icon { width: 12px; height: 12px; stroke-width: 1.7; }
+.nmm-format-choice .nmm-format-restore { color: var(--text-muted); }
+.nmm-touch .nmm-format-choice button { width: 28px; height: 25px; min-height: 25px; }
+.nmm-node-markers {
+  position: absolute;
+  top: -12px;
+  left: -8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 22px;
+  line-height: 1;
+}
+.nmm-node-markers button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: inherit;
+  cursor: pointer;
+  filter: drop-shadow(0 1px 2px var(--background-primary));
+}
+
+.nmm-node-markers button:hover { transform: scale(1.1); }
+.nmm-touch .nmm-node-markers button { min-width: 28px; height: 28px; min-height: 28px; }
+
+.nmm-marker-menu-row { display: flex; align-items: center; gap: 12px; }
+.nmm-marker-menu-row .menu-item-title { flex: 0 0 68px; }
+.nmm-marker-menu-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: 300px; }
+.nmm-marker-menu-choices button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 18px;
+}
+.nmm-marker-menu-choices button:hover,
+.nmm-marker-menu-choices button[aria-pressed="true"] { background: var(--background-modifier-hover); }
+.nmm-marker-menu-choices button .svg-icon { width: 14px; height: 14px; color: var(--text-muted); }
+body.is-mobile .nmm-marker-menu-choices { max-width: 210px; }
+body.is-mobile .nmm-marker-menu-choices button { width: 30px; height: 32px; min-height: 32px; }
+
+.nmm-card.nmm-selected { z-index: 10; }
+.nmm-touch .nmm-card.nmm-selected { z-index: 10; }
+
+.nmm-arrow-labels .nmm-arrow-edit {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  transform: translate(-50%, calc(-100% - 8px));
+  pointer-events: auto;
+  border: 1px solid var(--nmm-line);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: none;
+}
+.nmm-arrow-edit .svg-icon { width: 13px; height: 13px; }
+.nmm-arrow-labels .nmm-arrow-edit[hidden] { display: none; }
+.nmm-touch .nmm-arrow-labels .nmm-arrow-edit { width: 28px; height: 28px; min-height: 28px; }
+
+.nmm-marker-menu-choices button[aria-pressed="true"] {
+  outline: 1px solid var(--interactive-accent);
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-primary));
+}

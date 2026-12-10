@@ -8,11 +8,11 @@ globalThis.nmmDemoScenes = (() => {
   };
 
   const editLabel = (selector, text, verify) => [
-    [10, async (_view, _click, type) => {
+    [28, async (_view, _click, type) => {
       const input = await until(() => document.querySelector(selector), "Label editor did not open");
       type(input, text);
     }],
-    [14, async (view, click) => {
+    [39, async (view, click) => {
       const input = document.querySelector(selector);
       await click(input.form.querySelector('button[type="submit"]'));
       await view.pending;
@@ -23,22 +23,79 @@ globalThis.nmmDemoScenes = (() => {
   ];
 
   return {
+    markers: {
+      frames: 50,
+      height: 420,
+      setup(view) {
+        const style = view.contentEl.createEl("style");
+        style.textContent = ".menu { z-index: 1000 !important; }";
+      },
+      steps: [
+        [4, async (view, click) => {
+          const node = card(view, "priority").querySelector(".nmm-title");
+          clickContext(node, ...center(node));
+          await click(await menuItem("Markers…"));
+        }],
+        [12, async (view, click) => {
+          await click(button(document, "\uD83D\uDD34 Highest"));
+          await view.pending;
+          expect(card(view, "priority").querySelector(".nmm-node-markers button"), "Priority corner icon did not appear");
+        }],
+        [22, async (view, click) => {
+          await click(card(view, "priority").querySelector(".nmm-node-markers button"));
+          expect(document.querySelector('.nmm-marker-menu-choices button[aria-pressed="true"]'),
+            "Current marker was not highlighted");
+        }],
+        [31, async (view, click) => {
+          await click(button(document, "\uD83D\uDD35 Lowest"));
+          await view.pending;
+          expect(view.doc.resolve("priority").text.startsWith("\uD83D\uDD35"), "Replacement did not reach Markdown");
+        }],
+        [38, async (view, click) => {
+          const node = card(view, "progress").querySelector(".nmm-title");
+          clickContext(node, ...center(node));
+          await click(await menuItem("Markers…"));
+        }],
+        [43, async (view, click) => {
+          await click(button(document, "\uD83C\uDF13 Half complete"));
+          await view.pending;
+          expect(card(view, "progress").querySelector(".nmm-node-markers button"), "Progress corner icon did not appear");
+        }],
+      ],
+    },
+
     focus: {
+      frames: 50,
       async setup(view) {
         button(view.toolbar, "Focus").click();
         (await menuItem("Focus Node")).click();
         await until(() => view.nodeFocus?.node.id === "root", "Spotlight did not open");
       },
-      steps: [[4, async (view, click) => {
-        await click(button(view.focusNavigation, "First child"));
-        expect(view.nodeFocus?.node.id === "child", "Spotlight did not move to the first child");
-      }]],
+      steps: [
+        [8, async (view, click) => {
+          await click(button(view.focusNavigation, "First child"));
+          expect(view.nodeFocus?.node.id === "child", "Spotlight did not move to the first child");
+        }],
+        [20, async (view, click) => {
+          await click(button(view.focusNavigation, "First child"));
+          expect(view.nodeFocus?.node.id === "ancestors", "Spotlight did not reveal the ancestor path");
+        }],
+        [32, async (view, click) => {
+          await click(button(view.focusNavigation, "Next sibling"));
+          expect(view.nodeFocus?.node.id === "navigate", "Spotlight did not move to the next sibling");
+        }],
+        [43, async (view, click) => {
+          await click(card(view, "child").querySelector(".nmm-title"));
+          expect(view.nodeFocus?.node.id === "child", "Clicking a lit ancestor did not return to it");
+        }],
+      ],
     },
     summaries: {
+      frames: 30,
       setup(view) {
         card(view, "branch").dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
       },
-      steps: [[6, async (view, click) => {
+      steps: [[12, async (view, click) => {
         await click(card(view, "branch").querySelector(".nmm-hover-fold"));
         expect(!card(view, "detail") &&
           view.svg.querySelector(".nmm-bracket") && card(view, "takeaway"),
@@ -46,21 +103,24 @@ globalThis.nmmDemoScenes = (() => {
       }]],
     },
     "cross-links": {
+      frames: 50,
       async setup(view) {
         expect(!view.arrowPaths.size, "The clip must start without a cross-link");
-        const source = card(view, "source").querySelector(".nmm-title");
-        clickContext(source, ...center(source));
-        await menuItem("Add arrow");
       },
       steps: [
-        [1, async (_view, click) => click(await menuItem("Add arrow"))],
-        [4, async (view, click) => {
+        [4, async (view) => {
+          const source = card(view, "source").querySelector(".nmm-title");
+          clickContext(source, ...center(source));
+          await menuItem("Add arrow");
+        }],
+        [8, async (_view, click) => click(await menuItem("Add arrow"))],
+        [14, async (view, click) => {
           await click(card(view, "target").querySelector(".nmm-title"));
           await view.pending;
           expect(view.arrowPaths.size === 1, "Creating the cross-link did not render one arrow");
           expect((await app.vault.read(view.file)).includes("source -> target"), "The cross-link was not saved in Markdown");
         }],
-        [7, async (view, click) => {
+        [22, async (view, click) => {
           const { hit } = [...view.arrowPaths.values()][0];
           const at = hit.getPointAtLength(hit.getTotalLength() * .4).matrixTransform(hit.getScreenCTM());
           clickContext(hit, at.x, at.y);
@@ -73,15 +133,17 @@ globalThis.nmmDemoScenes = (() => {
       ],
     },
     boundaries: {
+      frames: 50,
       setup(view) {
         expect(!view.stage.querySelector(".nmm-boundary-frame"), "The clip must start without a boundary");
       },
       steps: [
-        [1, async (view, click) => {
-          for (const id of ["first", "second"]) {
-            card(view, id).querySelector(".nmm-title").dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }));
-          }
+        [4, async (view, click) => click(card(view, "first").querySelector(".nmm-title"))],
+        [9, async (view) => {
+          card(view, "second").querySelector(".nmm-title").dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }));
           expect(view.selected.size === 2, "The two boundary members were not selected");
+        }],
+        [13, async (view, click) => {
           const at = center(card(view, "second"));
           clickContext(view.canvas, ...at);
           await click(await menuItem("Add boundary"));
@@ -91,16 +153,17 @@ globalThis.nmmDemoScenes = (() => {
           expect(!view.stage.querySelector(".nmm-boundary-label"), "A new boundary should start without a label");
           expect((await app.vault.read(view.file)).includes('members: ["first","second"]'), "The boundary members were not saved in Markdown");
         }],
-        [6, async (view) => {
+        [21, async (view) => {
           view.stage.querySelector(".nmm-boundary-frame").dispatchEvent(new MouseEvent("click", { bubbles: true }));
         }],
-        [7, async (view, click) => click(view.stage.querySelector(".nmm-boundary-edit:not([hidden])"))],
+        [24, async (view, click) => click(view.stage.querySelector(".nmm-boundary-edit:not([hidden])"))],
         ...editLabel('[aria-label="Boundary label"]', "Groups these two nodes", (view, text) =>
           view.stage.querySelector(".nmm-boundary-label")?.textContent === text),
       ],
     },
     tables: {
-      steps: [[6, async (view, click) => {
+      frames: 30,
+      steps: [[12, async (view, click) => {
         const table = view.canvas.querySelector(".nmm-table");
         const file = view.file;
         const before = await app.vault.read(file);
@@ -111,6 +174,7 @@ globalThis.nmmDemoScenes = (() => {
       }]],
     },
     "reference-preview": {
+      frames: 32,
       async setup(view) {
         const link = await until(() => card(view, "reference").querySelector("a.internal-link"),
           "Reference did not render");
@@ -123,7 +187,7 @@ globalThis.nmmDemoScenes = (() => {
         view.applyCamera();
       },
       height: 480,
-      steps: [[6, async (view, click) => {
+      steps: [[12, async (view, click) => {
         await click(view.canvas.querySelector("a.internal-link"));
         await until(() => view.contentEl.querySelector(".nmm-reference-toc button"), "Reference preview did not open");
         expect(view.contentEl.querySelector(".nmm-reference-body").textContent.includes("Read a linked note while keeping the mind map open"),
