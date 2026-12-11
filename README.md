@@ -2,7 +2,7 @@
 
 > NotMindmap is not mindmap but markdown!
 
-[Support NotMindmap on Ko-fi](https://ko-fi.com/donaldwuid)
+<a href="https://ko-fi.com/donaldwuid"><img src="assets/ko-fi.png" alt="Buy me a coffee on Ko-fi" height="36"></a>
 
 Edit your Obsidian notes as mind maps on desktop and mobile. Your Markdown defines the node hierarchy through headings, lists, and content blocks, and the map renders that structure. Switch between views as you work, with every edit saved to the same Markdown file.
 
