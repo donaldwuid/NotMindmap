@@ -2,6 +2,8 @@
 
 > NotMindmap is not mindmap but markdown!
 
+[Support NotMindmap on Ko-fi](https://ko-fi.com/donaldwuid)
+
 Edit your Obsidian notes as mind maps on desktop and mobile. Your Markdown defines the node hierarchy through headings, lists, and content blocks, and the map renders that structure. Switch between views as you work, with every edit saved to the same Markdown file.
 
 ![One Markdown file and its mind map view, connected by the Mindmap Mode command](assets/demo.png)
@@ -52,3 +54,9 @@ See [development and testing](tests/README.md) to build NotMindmap from a checko
 AI can help draft a document. I still want to decide how the ideas fit together. Moving, grouping, and summarizing nodes by hand helps me understand the material and remember how I organized it.
 
 I use NotMindmap regularly to organize my own project notes and ideas. That everyday use drives what I keep refining, from the feel of dragging a branch to how easily I can pick up where I left off after switching views.
+
+## Support
+
+If NotMindmap is useful to you, consider buying me a coffee. Your support helps me maintain and improve the project.
+
+[Buy me a coffee](https://ko-fi.com/donaldwuid)
