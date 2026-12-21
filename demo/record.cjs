@@ -18,7 +18,7 @@ const { values, positionals } = parseArgs({
   },
 });
 const root = path.join(__dirname, "..");
-const features = ["focus", "summaries", "cross-links", "boundaries", "markers", "reference-preview", "tables"];
+const features = ["focus-selection", "focus", "summaries", "cross-links", "boundaries", "markers", "reference-preview", "tables"];
 const selected = [...new Set(positionals.length ? positionals : [...features, "hero"])];
 const assets = selected.map(scene => scene === "hero" ? "assets/demo.png" : `assets/features/${scene}.gif`);
 assert(values["vault-path"], "Pass --vault-path for the dedicated public demo vault.");
@@ -310,13 +310,17 @@ async function record() {
         const step = steps.indexOf(frame);
         if (step !== -1) {
           await evaluate(`(() => {
-            nmmDemo.action = nmmDemo.scene.steps[${step}][1](nmmDemo.leaf.view, element => {
+            nmmDemo.action = nmmDemo.scene.steps[${step}][1](nmmDemo.leaf.view, (element, options) => {
               if (!element) throw new Error("Demo action target is missing.");
               const box = element.getBoundingClientRect();
               const x = box.left + box.width / 2, y = box.top + box.height / 2;
               if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) throw new Error("Action target is outside the capture.");
               Object.assign(nmmDemo.cursor.style, { left: x + "px", top: y + "px", display: "block" });
-              return new Promise(resolve => nmmDemo.target = { click() { element.click(); resolve(); } });
+              return new Promise(resolve => nmmDemo.target = { click() {
+                if (options) element.dispatchEvent(new MouseEvent("click", { bubbles: true, ...options }));
+                else element.click();
+                resolve();
+              } });
             }, (input, text) => {
               nmmDemo.cursor.style.display = "none";
               input.spellcheck = false;

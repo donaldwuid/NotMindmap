@@ -31,9 +31,12 @@ Along with smooth everyday mind map editing, here’s what stands out.
 - **Reference previews.** Read a linked note or passage beside the map, with a table of contents for navigating the reference.
 
   ![Reference previews demo](assets/features/reference-preview.gif)
-- **Focus and navigation.** Isolate a branch or read with a moving spotlight. The active node, its ancestors, and the branches that connect them stay lit. Click any lit ancestor to return to that level. Read breadth-first or depth-first, search for a node, and step back or forward through your visits. On devices with a compatible offline system voice, turn on Read aloud to hear the current node as you navigate.
+- **Focus Selection.** Highlight one or more nodes and trace their paths to the root while the full map stays visible and editable. Compare ideas across branches with their surrounding context in view.
 
-  ![Focus and navigation demo](assets/features/focus.gif)
+  ![Select two nodes and highlight their paths across branches](assets/features/focus-selection.gif)
+- **Focus Reading.** Follow the document one node at a time with a moving spotlight. Click a lit ancestor to return to it, step through your visits, or listen with a compatible offline system voice. Use **Focus Branch** to view a single subtree.
+
+  ![Follow the spotlight through the document and return to a lit ancestor](assets/features/focus.gif)
 
 ## Installation
 

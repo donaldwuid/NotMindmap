@@ -64,11 +64,41 @@ globalThis.nmmDemoScenes = (() => {
       ],
     },
 
+    "focus-selection": {
+      frames: 50,
+      setup(view) {
+        view.setFoldDepth(Infinity);
+        view.recenter();
+        const style = view.contentEl.createEl("style");
+        style.textContent = ".menu { z-index: 1000 !important; }";
+      },
+      steps: [
+        [3, async (view, click) => click(button(view.toolbar, "Focus"))],
+        [10, async (view, click) => {
+          await click(await menuItem("Focus Selection"));
+          expect(view.selectionFocus, "Focus Selection did not open");
+        }],
+        [17, async (view, click) => {
+          await click(card(view, "first").querySelector(".nmm-title"));
+          expect(view.focusLight.selection.paths.has(card(view, "first")), "The first selection path did not light up");
+        }],
+        [28, async (view, click) => {
+          await click(card(view, "second").querySelector(".nmm-title"), { shiftKey: true });
+          expect(view.selected.size === 2 && view.focusLight.selection.paths.has(card(view, "second")),
+            "Adding a second selection did not light both paths");
+        }],
+        [42, async (view, click) => {
+          await click(button(view.toolbar, "Exit Focus"));
+          expect(!view.selectionFocus, "Focus Selection did not exit");
+        }],
+      ],
+    },
+
     focus: {
       frames: 50,
       async setup(view) {
         button(view.toolbar, "Focus").click();
-        (await menuItem("Focus Node")).click();
+        (await menuItem("Focus Reading")).click();
         await until(() => view.nodeFocus?.node.id === "root", "Spotlight did not open");
       },
       steps: [

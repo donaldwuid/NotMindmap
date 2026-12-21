@@ -200,6 +200,37 @@
       view.touchUI = false;
     },
 
+    async "Save a node with Enter before adding siblings with the keyboard"() {
+      const source = "# Root ^root\n\n- First ^first\n- Middle ^middle\n- Last ^last\n";
+      const { view, read } = await open("keyboard edit commit", source);
+      const middle = () => title(view, "middle");
+      const active = () => view.contentEl.ownerDocument.activeElement;
+      key(middle(), "F2");
+      const input = view.nodeEditor.input;
+      check(card(view, "middle").classList.contains("nmm-selected") && active() === input,
+        "Entering the editor did not select the edited node");
+      input.value = "Edited middle";
+      key(input, "Enter");
+      await until(() => !view.nodeEditor && active() === middle(), "Enter did not return focus to the edited node");
+      check(view.selected.size === 1 && view.selected.has(view.doc.resolve("middle")), "Enter lost the edited node selection");
+      key(middle(), "Enter", { repeat: true });
+      check(await read() === source.replace("Middle", "Edited middle"), "Saving the edit also inserted a sibling");
+
+      key(middle(), "Enter", { shiftKey: true });
+      await until(() => view.nodeEditor?.input, "Shift+Enter did not open the preceding sibling");
+      view.nodeEditor.input.value = "Above";
+      key(view.nodeEditor.input, "Enter");
+      await until(() => !view.nodeEditor, "Enter did not save the preceding sibling");
+      middle().focus();
+      key(middle(), "Enter");
+      await until(() => view.nodeEditor?.input, "Enter did not open the following sibling");
+      view.nodeEditor.input.value = "Below";
+      key(view.nodeEditor.input, "Enter");
+      await until(() => !view.nodeEditor, "Enter did not save the following sibling");
+      check(await read() === source.replace("- Middle ^middle", "- Above\n- Edited middle ^middle\n- Below"),
+        "Keyboard shortcuts inserted siblings in the wrong Markdown positions");
+    },
+
     async "Choose and replace emoji markers in the node menu and undo exact Markdown"() {
       const source = "# Root ^root\n\n- [ ] Read this node ^task\n  - Child ^child\n";
       const { view, read } = await open("emoji markers", source);
@@ -396,7 +427,7 @@
       const button = view.toolbar.querySelector('[aria-label="Focus"]');
       check(!button?.disabled, "Focus was unavailable without a selected node");
       button.click();
-      (await menuItem("Focus Node")).click();
+      (await menuItem("Focus Reading")).click();
       await until(() => view.nodeFocus?.node.id === "root", "Focus did not start at the root");
       button.click();
       check(!view.selected.size, "Root focus did not restore an empty selection");
@@ -409,6 +440,71 @@
       button.click();
       check(button.getAttribute("aria-label") === "Focus" && button.getAttribute("aria-pressed") === "false" &&
         card(view, "other") && view.selected.has(view.doc.resolve("branch")), "The toolbar did not restore the previous view");
+    },
+
+    async "Focus a changing selection while keeping the entire map interactive"() {
+      const source = "# Root ^root\n\n- Branch ^branch\n  - Child ^child\n- Other ^other\n";
+      const { view, read } = await open("focus selection", source);
+      const button = view.toolbar.querySelector('[aria-label="Focus"]');
+      const light = view.focusLight;
+      const canvas = view.canvas;
+      button.click();
+      (await menuItem("Focus Selection")).click();
+      check(button.getAttribute("aria-pressed") === "true" && light.layer.hidden && view.focusNavigation.hidden,
+        "Focus Selection shaded an empty selection or opened reading navigation");
+
+      title(view, "branch").click();
+      const branch = card(view, "branch");
+      const child = card(view, "child");
+      const other = card(view, "other");
+      const root = card(view, "root");
+      check(light.selection?.cards.has(branch), "Click did not add the branch to the light");
+      await until(() => light.selection?.cards.get(branch)?.level === 1, "The selected branch did not light up");
+      check(!other.inert && !child.inert && !light.layer.hidden, "Selection focus blocked access to other nodes");
+      const alpha = element => {
+        const [x, y] = center(element);
+        const bounds = view.surface.getBoundingClientRect();
+        return light.context.getImageData(
+          Math.floor((x - bounds.x) * light.bitmap.width / bounds.width),
+          Math.floor((y - bounds.y) * light.bitmap.height / bounds.height), 1, 1).data[3];
+      };
+      check(alpha(branch) === 0 && alpha(root) === 0 && alpha(other) > 0 && alpha(other) <= 153,
+        "The selected branch or surrounding map had the wrong illumination");
+      check(!view.selected.has(view.doc.resolve("root")) && light.selection.paths.get(branch)?.level === 1,
+        "The ancestor route was not lit independently of selection");
+
+      title(view, "child").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+      await until(() => light.selection?.paths.get(child)?.level === 1, "The selected parent-child line did not light up");
+      title(view, "branch").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+      check(!view.selected.has(view.doc.resolve("branch")) && light.selection.cards.get(branch)?.level === 1 &&
+        light.selection.paths.get(child)?.level === 1, "A selected child lost its ancestor route");
+      title(view, "other").click();
+      await until(() => !light.selection?.cards.has(branch) && !light.selection?.paths.has(child),
+        "Changing branches left the previous route visible");
+
+      const capture = canvas.setPointerCapture;
+      const { left, top, bottom } = branch.getBoundingClientRect();
+      const pointer = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+        button: 0, pointerId: 9, clientX: x, clientY: y, bubbles: true, cancelable: true,
+      }));
+      canvas.setPointerCapture = () => {};
+      try {
+        pointer("pointerdown", left - 3, top - 3);
+        pointer("pointermove", left + 8, bottom + 3);
+        check(view.selected.has(view.doc.resolve("branch")) && !light.selection.cards.has(branch),
+          "Marquee did not preview selection without changing the light");
+        pointer("pointerup", left + 8, bottom + 3);
+        await until(() => light.selection?.cards.get(branch)?.level === 1, "Marquee release did not light the branch");
+        pointer("pointerdown", left - 3, top - 3);
+        pointer("pointerup", left - 3, top - 3);
+        await until(() => light.layer.hidden, "Clearing the selection did not restore normal lighting");
+      } finally {
+        canvas.setPointerCapture = capture;
+      }
+      check(button.getAttribute("aria-pressed") === "true", "Clearing selection exited Focus Selection");
+      button.click();
+      check(button.getAttribute("aria-pressed") === "false" && await read() === source,
+        "Exiting Focus Selection did not restore the toolbar or changed the note");
     },
 
     async "Read one node at a time, jump across folds, and restore the original view"() {
@@ -429,7 +525,7 @@
       const normalEdgeStyle = edgeStyle(originalEdge);
       const normalCardClass = branchCard.className;
       clickContext(title(view, "branch"), ...center(title(view, "branch")));
-      (await menuItem("Focus Node")).click();
+      (await menuItem("Focus Reading")).click();
       await until(() => !view.focusNavigation.hidden, "Node focus did not open");
       const [up, left, down, right] = ["Previous sibling", "Parent", "Next sibling", "First child"]
         .map(label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]').getBoundingClientRect());
@@ -1190,7 +1286,7 @@
         nativeBar = view.canvas.ownerDocument.body.createDiv("mobile-navbar");
         Object.assign(nativeBar.style, { position: "fixed", inset: "auto", top: canvasBox.bottom - 64 + "px",
           left: canvasBox.left + "px", width: canvasBox.width + "px", height: "64px", opacity: "1" });
-        const focusItem = await hold(title(view, "root"), "Focus Node");
+        const focusItem = await hold(title(view, "root"), "Focus Reading");
         focusItem.click();
         await until(() => !view.focusNavigation.hidden, "Phone-width focus did not open");
         await until(() => !view.focusLight.fading, "The phone-width spotlight did not settle");
