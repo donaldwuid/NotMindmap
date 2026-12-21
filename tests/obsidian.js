@@ -54,13 +54,14 @@
   const results = [];
 
   const cases = {
-    async "Hover native context submenus and replace table menus with marker grids"() {
+    async "Open native context submenus and replace table menus with marker grids"() {
       const { view } = await open("native submenus", "# Root\n\n- \uD83D\uDD34 Item ^item\n\n  | Name |\n  | --- |\n  | B |\n  | A |\n");
-      clickContext(title(view, "item"));
+      const item = title(view, "item");
+      clickContext(item, ...center(item));
       const content = await menuItem("Add content");
       check(content.classList.contains("has-submenu") && content.querySelector(".mod-submenu"),
         "Content group did not show the native right arrow");
-      content.dispatchEvent(new PointerEvent("pointerover", { pointerType: "mouse", bubbles: true }));
+      content.click();
       await menuItem("Add table");
       const old = view.activeMapMenu;
       clickContext(card(view, "item").querySelector(".nmm-cell"));
@@ -1436,6 +1437,28 @@
       touch(canvas, "pointerup", x + 75, y, 2);
       touch(canvas, "pointerup", x, y);
       check(Math.abs(view.zoom - zoom * 1.5) < .001, "Pinch did not zoom the canvas");
+      touch(canvas, "pointerdown", x, y);
+      touch(canvas, "pointerdown", x + 50, y, 2);
+      const camera = view.applyCamera;
+      let updates = 0;
+      view.applyCamera = function (...args) {
+        updates++;
+        return camera.apply(this, args);
+      };
+      try {
+        touch(canvas, "pointermove", x, y, 2);
+        const minimum = view.zoom;
+        check(minimum === .2 && updates === 1 && [view.pan.x, view.pan.y].every(Number.isFinite),
+          "Pinch at coincident touch points did not clamp and update the camera once");
+        touch(canvas, "pointermove", x, y, 2);
+        check(view.zoom === minimum && updates === 1, "A stationary pinch repainted at minimum zoom");
+        touch(canvas, "pointermove", x + 5, y, 2);
+        check(view.zoom > minimum && updates === 2, "Spreading coincident touches did not zoom back in");
+      } finally {
+        view.applyCamera = camera;
+        touch(canvas, "pointerup", x + 5, y, 2);
+        touch(canvas, "pointerup", x, y);
+      }
       touch(canvas, "pointerdown", x, y);
       touch(canvas, "pointercancel", x, y);
       await new Promise(resolve => setTimeout(resolve, 560));

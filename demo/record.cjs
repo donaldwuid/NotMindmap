@@ -127,11 +127,12 @@ async function record() {
         const wc = require("electron").remote.getCurrentWindow().webContents;
         const state = globalThis.nmmDemo = {
           previous: app.workspace.getMostRecentLeaf(), wc,
-          throttling: wc.getBackgroundThrottling(), theme: app.vault.getConfig("theme"),
+          throttling: wc.getBackgroundThrottling(),
+          dark: document.body.classList.contains("theme-dark"),
+          light: document.body.classList.contains("theme-light"),
           folder: ${JSON.stringify(session)}, files: [], inlineTitle: app.vault.getConfig("showInlineTitle"),
         };
         wc.setBackgroundThrottling(false);
-        app.setTheme("moonstone");
         app.vault.setConfig("showInlineTitle", false);
         state.leaf = app.workspace.getLeaf("tab");
         state.cursor = document.createElement("div");
@@ -204,6 +205,11 @@ async function record() {
       await delay(180);
     };
     for (const scene of selected) {
+      await evaluate(`(() => {
+        document.body.classList.toggle("theme-dark", ${scene !== "hero"});
+        document.body.classList.toggle("theme-light", ${scene === "hero"});
+        app.workspace.trigger("css-change");
+      })()`);
       if (scene === "hero") {
         await size(284, 402);
         await show("hero", "markdown");
@@ -353,7 +359,9 @@ async function record() {
           if (folder && !folder.children.length) await app.vault.trash(folder, false);
         } finally {
           app.vault.setConfig("showInlineTitle", state.inlineTitle);
-          app.setTheme(state.theme);
+          document.body.classList.toggle("theme-dark", state.dark);
+          document.body.classList.toggle("theme-light", state.light);
+          app.workspace.trigger("css-change");
           state.wc.setBackgroundThrottling(state.throttling);
           delete globalThis.nmmDemoScenes;
           delete globalThis.nmmDemo;

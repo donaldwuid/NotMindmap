@@ -44,6 +44,6 @@ node demo/record.cjs summaries tables --vault-path "/path/to/NotMindmap Demo"
 node demo/record.cjs hero --vault-path "/path/to/NotMindmap Demo" --font "/path/to/SmileySans-Oblique.otf"
 ```
 
-Omit the scene names to regenerate all GIFs and the hero. The GIFs run at 10 fps. Each scene sets its own duration, usually three to five seconds, to give its actions and result enough reading time. The Markdown fixtures under `demo/` and the actions in `demo/scenes.js` define the clips. The hero combines the actual Markdown and mind map views with the NotMindmap entry from the Obsidian note menu using `demo/hero.html`.
+Omit the scene names to regenerate all GIFs and the hero. The GIFs use Obsidian's dark theme and run at 10 fps. Each scene sets its own duration, usually three to five seconds, to give its actions and result enough reading time. The Markdown fixtures under `demo/` and the actions in `demo/scenes.js` define the clips. The light-theme hero combines the actual Markdown and mind map views with the NotMindmap entry from the Obsidian note menu using `demo/hero.html`.
 
 At release time, add `--commit` to regenerate and make a local commit containing only those image files. Start with the selected image files clean and an empty Git index. A failed recording leaves the tracked images as they were. The command does not push.

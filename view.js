@@ -734,27 +734,28 @@ class MindMapView extends FileView {
     if (gesture.pinched) {
       const other = [...this.touchPoints].find(([id]) => id !== event.pointerId)?.[1];
       if (!other || this.touchPoints.size !== 2) return;
-      const from = Math.hypot(previous.x - other.x, previous.y - other.y);
-      const to = Math.hypot(point.x - other.x, point.y - other.y);
-      if (from > 0) this.setZoom(this.zoom * to / from,
-        { clientX: (previous.x + other.x) / 2, clientY: (previous.y + other.y) / 2 });
-    } else {
-      if (!gesture.dragged && Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) < TOUCH_SLOP) return;
-      clearTimeout(this.touchHold);
-      this.suppressTouchClick = true;
-      if (this.touchMode === "move") {
-        gesture.dragged = true;
-        this.previewDrop(event);
-        return;
-      }
+      const from = Math.max(1, Math.hypot(previous.x - other.x, previous.y - other.y));
+      const to = Math.max(1, Math.hypot(point.x - other.x, point.y - other.y));
+      gesture.dragged = true;
+      this.setZoom(this.zoom * to / from,
+        { clientX: (previous.x + other.x) / 2, clientY: (previous.y + other.y) / 2 },
+        { x: (point.x - previous.x) / 2, y: (point.y - previous.y) / 2 });
+      return;
     }
-    const origin = gesture.dragged || gesture.pinched ? previous : gesture.start;
-    const ratio = gesture.pinched ? 0.5 : 1;
+    if (!gesture.dragged && Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) < TOUCH_SLOP) return;
+    clearTimeout(this.touchHold);
+    this.suppressTouchClick = true;
+    if (this.touchMode === "move") {
+      gesture.dragged = true;
+      this.previewDrop(event);
+      return;
+    }
+    const origin = gesture.dragged ? previous : gesture.start;
     gesture.dragged = true;
     this.cameraAnchor = null;
-    this.pan.x += (point.x - origin.x) * ratio;
-    this.pan.y += (point.y - origin.y) * ratio;
-    this.applyCamera();
+    this.pan.x += point.x - origin.x;
+    this.pan.y += point.y - origin.y;
+    this.applyCamera(true);
   }
 
   endTouch(event, canceled = false) {
@@ -4163,21 +4164,28 @@ class MindMapView extends FileView {
     updateSort();
   }
 
-  setZoom(value, event) {
+  setZoom(value, event, pinchDelta) {
+    if (Number.isNaN(value)) return;
     this.stopCameraPan();
     this.cameraAnchor = null;
     const next = Math.max(0.2, Math.min(3, value));
-    const rect = this.canvas.getBoundingClientRect();
-    const x = event ? event.clientX - rect.left : rect.width / 2;
-    const y = event ? event.clientY - rect.top : rect.height / 2;
-    this.pan.x = x - (x - this.pan.x) * next / this.zoom;
-    this.pan.y = y - (y - this.pan.y) * next / this.zoom;
-    this.zoom = next;
-    this.zoomButton.setText(Math.round(this.zoom * 100) + "%");
-    this.applyCamera();
+    if (next !== this.zoom) {
+      const rect = this.canvas.getBoundingClientRect();
+      const x = event ? event.clientX - rect.left : rect.width / 2;
+      const y = event ? event.clientY - rect.top : rect.height / 2;
+      this.pan.x = x - (x - this.pan.x) * next / this.zoom;
+      this.pan.y = y - (y - this.pan.y) * next / this.zoom;
+      this.zoom = next;
+      this.zoomButton.setText(Math.round(this.zoom * 100) + "%");
+    } else if (!pinchDelta?.x && !pinchDelta?.y) return;
+    if (pinchDelta) {
+      this.pan.x += pinchDelta.x;
+      this.pan.y += pinchDelta.y;
+    }
+    this.applyCamera(Boolean(pinchDelta));
   }
 
-  applyCamera() {
+  applyCamera(deferLight = false) {
     const anchor = this.cameraAnchor;
     const card = anchor && this.cards.get(anchor.node);
     if (card) {
@@ -4185,7 +4193,10 @@ class MindMapView extends FileView {
       this.pan = { x: anchor.x - box.left * this.zoom, y: anchor.y - box.top * this.zoom };
     }
     this.stage.style.transform = "translate(" + this.pan.x + "px, " + this.pan.y + "px) scale(" + this.zoom + ")";
-    this.syncFocusLight();
+    if (deferLight) {
+      this.focusLight.zoom = this.zoom;
+      if (this.nodeFocus || this.focusLight.selection || this.focusLight.fading) this.focusLight.requestFrame();
+    } else this.syncFocusLight();
   }
 
   requestDraw() {
