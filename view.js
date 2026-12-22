@@ -37,12 +37,13 @@ let nextView = 0;
 let speechInitialization;
 let speakingView;
 
-const ZOOM_TRACE_KEY = "notmindmap.zoom-diagnostics";
+// Keep the original storage key so captures from 0.8.9 remain exportable.
+const DIAGNOSTICS_KEY = "notmindmap.zoom-diagnostics";
 
-function installZoomDiagnostics(plugin) {
+function installDiagnostics(plugin) {
   let trace = { enabled: false, events: [] };
   try {
-    const saved = JSON.parse(localStorage.getItem(ZOOM_TRACE_KEY));
+    const saved = JSON.parse(localStorage.getItem(DIAGNOSTICS_KEY));
     if (typeof saved?.enabled === "boolean" && Array.isArray(saved.events)) trace = saved;
   } catch {
     // Storage may be unavailable in this window.
@@ -50,7 +51,7 @@ function installZoomDiagnostics(plugin) {
   const run = Date.now();
   const persist = () => {
     try {
-      localStorage.setItem(ZOOM_TRACE_KEY, JSON.stringify(trace));
+      localStorage.setItem(DIAGNOSTICS_KEY, JSON.stringify(trace));
       return true;
     } catch {
       return false;
@@ -65,25 +66,25 @@ function installZoomDiagnostics(plugin) {
   const environment = { version: plugin.manifest.version, mobile: Platform.isMobile };
 
   plugin.addCommand({
-    id: "start-zoom-diagnostics",
-    name: "Start zoom diagnostics",
+    id: "start-diagnostics",
+    name: "Start diagnostics",
     callback: () => {
       trace = { enabled: true, events: [] };
       if (record("capture-start", environment)) {
-        plugin.app.workspace.getActiveViewOfType(MindMapView)?.traceZoom("active-map");
-        new Notice("NotMindmap zoom diagnostics are recording.");
+        plugin.app.workspace.getActiveViewOfType(MindMapView)?.traceMap("active-map");
+        new Notice("NotMindmap diagnostics are recording.");
       } else {
         trace.enabled = false;
-        new Notice("NotMindmap could not save zoom diagnostics.");
+        new Notice("NotMindmap could not save diagnostics.");
       }
     },
   });
   plugin.addCommand({
-    id: "export-zoom-diagnostics",
-    name: "Stop and export zoom diagnostics",
+    id: "export-diagnostics",
+    name: "Stop and export diagnostics",
     checkCallback: checking => {
       if (!trace.events.length) return false;
-      if (!checking) void exportZoomDiagnostics(plugin.app, trace, record, persist);
+      if (!checking) void exportDiagnostics(plugin.app, trace, record, persist);
       return true;
     },
   });
@@ -92,19 +93,19 @@ function installZoomDiagnostics(plugin) {
   plugin.register(() => record("plugin-unloaded"));
   plugin.registerDomEvent(document, "visibilitychange", () => record("visibility", { state: document.visibilityState }));
   plugin.registerDomEvent(window, "pagehide", event => record("page-hide", { persisted: event.persisted }));
-  const recordError = (event, error) => {
+  const recordError = (event, error, details, pluginOnly = false) => {
     if (!trace.enabled || !error) return;
     // Keep plugin line numbers only. Error strings and paths may contain note data.
-    const frame = String(error.stack || "").split("\n")
-      .find(line => /[\\/]notmindmap[\\/]main\.js:\d+:\d+/.test(line));
-    record(event, { site: frame?.match(/main\.js:(\d+:\d+)/)?.[1] ?? null });
+    const site = String(error.stack || "").match(/(?:plugin:notmindmap:|[\\/]notmindmap[\\/]main\.js:)(\d+:\d+)/)?.[1];
+    if (!site && pluginOnly) return;
+    record(event, { ...details, site: site ?? null });
   };
-  plugin.registerDomEvent(window, "error", event => recordError("script-error", event.error));
-  plugin.registerDomEvent(window, "unhandledrejection", event => recordError("unhandled-rejection", event.reason));
-  return { get enabled() { return trace.enabled; }, record };
+  plugin.registerDomEvent(window, "error", event => recordError("script-error", event.error, undefined, true));
+  plugin.registerDomEvent(window, "unhandledrejection", event => recordError("unhandled-rejection", event.reason, undefined, true));
+  return { get enabled() { return trace.enabled; }, record, recordError };
 }
 
-async function exportZoomDiagnostics(app, trace, record, persist) {
+async function exportDiagnostics(app, trace, record, persist) {
   if (trace.enabled) {
     record("capture-stop");
     trace.enabled = false;
@@ -114,8 +115,8 @@ async function exportZoomDiagnostics(app, trace, record, persist) {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const events = trace.events.map(event => JSON.stringify(event)).join("\n");
     const fence = String.fromCharCode(96).repeat(3);
-    const report = "# NotMindmap zoom diagnostics\n\n" + fence + "\n" + events + "\n" + fence + "\n";
-    const file = await app.vault.create("NotMindmap Zoom Diagnostics " + stamp + ".md", report);
+    const report = "# NotMindmap diagnostics\n\n" + fence + "\n" + events + "\n" + fence + "\n";
+    const file = await app.vault.create("NotMindmap Diagnostics " + stamp + ".md", report);
     await app.workspace.getLeaf("tab").openFile(file);
   } catch {
     new Notice("NotMindmap could not open the diagnostics report. Try exporting again.");
@@ -130,9 +131,9 @@ function preloadSystemVoices() {
 }
 
 class MindMapView extends FileView {
-  constructor(leaf, zoomDiagnostics) {
+  constructor(leaf, diagnostics) {
     super(leaf);
-    this.zoomDiagnostics = zoomDiagnostics;
+    this.diagnostics = diagnostics;
     this.navigation = true;
     this.markerId = "nmm-arrow-" + nextView++;
     this.collapsed = new Set();
@@ -158,9 +159,9 @@ class MindMapView extends FileView {
   getIcon() { return "git-fork"; }
   canAcceptExtension(extension) { return extension === "md"; }
 
-  traceZoom(event, details) {
-    if (!this.zoomDiagnostics.enabled) return;
-    this.zoomDiagnostics.record(event, {
+  traceMap(event, details) {
+    if (!this.diagnostics.enabled) return;
+    this.diagnostics.record(event, {
       view: this.markerId,
       zoom: +this.zoom.toFixed(3),
       visibleNodes: this.cards.size,
@@ -171,7 +172,7 @@ class MindMapView extends FileView {
   }
 
   async onOpen() {
-    this.traceZoom("view-open");
+    this.traceMap("view-open");
     this.contentEl.addClass("nmm");
     this.touchUI = Platform.isMobile || this.contentEl.ownerDocument.defaultView.matchMedia("(pointer: coarse)").matches;
     this.contentEl.classList.toggle("nmm-touch", this.touchUI);
@@ -303,7 +304,7 @@ class MindMapView extends FileView {
     this.canvas.addEventListener("touchstart", event => {
       if (event.touches.length > 1 && this.touchGesture) {
         clearTimeout(this.touchHold);
-        if (!this.touchGesture.pinched) this.traceZoom("pinch-start");
+        if (!this.touchGesture.pinched) this.traceMap("pinch-start");
         this.touchGesture.pinched = true;
         this.touchGesture.held = false;
       }
@@ -352,9 +353,9 @@ class MindMapView extends FileView {
       if (owner.visibilityState === "visible" && (this.nodeFocus || this.selectionFocus)) this.syncFocusLight();
       if (owner.visibilityState === "hidden") this.stopFocusSpeech();
     });
-    this.registerDomEvent(this.focusLight.bitmap, "contextlost", () => this.traceZoom("focus-canvas-lost"));
+    this.registerDomEvent(this.focusLight.bitmap, "contextlost", () => this.traceMap("focus-canvas-lost"));
     this.registerDomEvent(this.focusLight.bitmap, "contextrestored", () => {
-      this.traceZoom("focus-canvas-restored");
+      this.traceMap("focus-canvas-restored");
       this.syncFocusLight();
     });
     this.createFocusNavigation();
@@ -564,7 +565,7 @@ class MindMapView extends FileView {
     this.pan = { x: 0, y: 0 };
     await this.reload(file);
     if (this.touchUI && this.file === file) this.placeInitialRoot();
-    this.traceZoom("note-loaded");
+    this.traceMap("note-loaded");
   }
 
   updateThemeColors() {
@@ -625,7 +626,7 @@ class MindMapView extends FileView {
   }
 
   async onUnloadFile() {
-    this.traceZoom("note-unload");
+    this.traceMap("note-unload");
     this.formatChoice = null;
     this.activeMapMenu?.hide();
     this.activeMapMenu = null;
@@ -671,7 +672,7 @@ class MindMapView extends FileView {
   }
 
   async onClose() {
-    this.traceZoom("view-close");
+    this.traceMap("view-close");
     this.activeMapMenu?.hide();
     this.activeMapMenu = null;
     this.rememberMap();
@@ -710,6 +711,7 @@ class MindMapView extends FileView {
     };
     mapReturn.set(file, saved);
     markdownReturn.set(this.leaf, saved);
+    this.traceMap("switch-to-markdown");
     await this.leaf.setViewState({ type: "markdown", state: { file: file.path, mode: "source" }, active: true });
     const editor = this.leaf.view.editor;
     const scroll = markdownScroll.get(this.leaf);
@@ -792,7 +794,7 @@ class MindMapView extends FileView {
     if (this.touchPoints.size > 1) {
       clearTimeout(this.touchHold);
       this.suppressTouchClick = true;
-      if (this.touchPoints.size === 2 && !this.touchGesture.pinched) this.traceZoom("pinch-start");
+      if (this.touchPoints.size === 2 && !this.touchGesture.pinched) this.traceMap("pinch-start");
       this.touchGesture.pinched = true;
       this.touchGesture.held = false;
       this.dropPreview = null;
@@ -876,7 +878,7 @@ class MindMapView extends FileView {
     clearTimeout(this.touchHold);
     const gesture = this.touchGesture;
     this.touchGesture = null;
-    if (gesture.pinched) this.traceZoom(gesture.canceled ? "pinch-cancel" : "pinch-end");
+    if (gesture.pinched) this.traceMap(gesture.canceled ? "pinch-cancel" : "pinch-end");
     const lastTap = this.lastNodeTap;
     this.lastNodeTap = null;
     if (gesture.canceled || gesture.pinched || gesture.held) {
@@ -1441,9 +1443,11 @@ class MindMapView extends FileView {
       if (version !== this.version || sequence < this.appliedRead || file !== this.file) return;
       this.appliedRead = sequence;
       if (this.doc?.source === source) return;
+      this.traceMap("render-start");
       this.render(new Document(source, parseYaml));
+      this.traceMap("render-complete");
     } catch (error) {
-      if (version === this.version && sequence >= this.appliedRead) this.showError(error);
+      if (version === this.version && sequence >= this.appliedRead) this.showError(error, "reload");
     }
   }
 
@@ -1478,12 +1482,14 @@ class MindMapView extends FileView {
       const expected = redo ? entry.before : entry.after;
       const source = redo ? entry.after : entry.before;
       let conflict = false;
+      this.traceMap("history-start", { redo });
       await this.app.vault.process(file, current => {
         if (current === expected) return source;
         conflict = true;
         return current;
       });
       if (this.file !== file || this.version !== version) return;
+      this.traceMap("history-complete", { redo, conflict });
       if (conflict) {
         this.undoStack.length = this.redoStack.length = 0;
         new Notice("NotMindmap · The note changed outside the mind map. Editing history was cleared.");
@@ -1493,7 +1499,7 @@ class MindMapView extends FileView {
       this.updateHistoryButtons();
       await this.reload(file);
       if (!conflict && this.doc?.source === source) this.revealNode(this.resolveNode(redo ? entry.afterFocus : entry.beforeFocus));
-    }).catch(error => this.showError(error));
+    }).catch(error => this.showError(error, redo ? "redo" : "undo"));
     return this.pending;
   }
 
@@ -1508,6 +1514,7 @@ class MindMapView extends FileView {
       let before;
       let focus;
       let written;
+      this.traceMap("save-start");
       await this.app.vault.process(file, current => {
         before = current;
         const updated = new Document(current, parseYaml);
@@ -1515,6 +1522,7 @@ class MindMapView extends FileView {
         written = updated.result();
         return written;
       });
+      this.traceMap("save-complete", { changed: before !== written });
       if (file !== this.file || version !== this.version) return false;
       const originalFocus = before === displayed?.source ? anchor?.id ?? anchor?.line ?? beforeFocus : undefined;
       const afterFocus = typeof originalFocus === "number" && before !== written && focus === undefined ?
@@ -1527,7 +1535,7 @@ class MindMapView extends FileView {
       if (position && focused) this.keepPosition(focused, position);
       return focused || true;
     }).catch(error => {
-      this.showError(error);
+      this.showError(error, "save");
       return false;
     });
     this.pending = next;
@@ -1573,6 +1581,7 @@ class MindMapView extends FileView {
     this.searchReturn = null;
     this.updateSearchBack();
     this.branchFocus = node;
+    this.traceMap("focus-enter");
     this.cameraAnchor = null;
     this.collapsed.delete(node.id ?? node.line);
     this.render(this.doc, { preservePosition: false, recover: false });
@@ -1593,12 +1602,14 @@ class MindMapView extends FileView {
     if (start) menu.addItem(item => item.setTitle("Focus Selection").setIcon("scan").onClick(() => {
       this.focusLight.clear();
       this.selectionFocus = true;
+      this.traceMap("focus-enter");
       this.updateFocusButton();
       this.updateSelectionLight();
     }));
   }
 
   exitFocus() {
+    this.traceMap("focus-exit");
     if (this.selectionFocus) {
       this.selectionFocus = false;
       this.focusLight.setSelection([], this.branchEdges, this.cards, Boolean(this.cameraPan));
@@ -1913,6 +1924,7 @@ class MindMapView extends FileView {
       node, returnView: this.captureView(), unfolded: new Set(),
       depthFirst: false, history: [node], index: 0,
     };
+    this.traceMap("focus-enter");
     this.setFocusCard(this.cards.get(node));
     this.showFocusSpeechStatus();
     this.focusLight.enter(this.cards.get(node));
@@ -2239,7 +2251,8 @@ class MindMapView extends FileView {
     return found;
   }
 
-  showError(error) {
+  showError(error, operation = "map") {
+    this.diagnostics.recordError("operation-error", error, { operation, view: this.markerId });
     const message = error?.message || String(error);
     console.error("NotMindmap: " + (error?.stack || message));
     new Notice("NotMindmap · " + message);
@@ -3193,6 +3206,7 @@ class MindMapView extends FileView {
       return;
     }
     if (title.querySelector("textarea")) return;
+    this.traceMap("edit-start");
     if (!this.selected.has(node)) this.focusNode(node, false);
     if (this.formatChoice && this.formatChoice.node !== node) this.formatChoice = null;
     const doc = this.doc;
@@ -3234,6 +3248,7 @@ class MindMapView extends FileView {
     const finish = async (save, placement, restoreFocus = false) => {
       if (finished) return;
       finished = true;
+      this.traceMap(save ? "edit-submit" : "edit-cancel");
       const choice = this.formatChoice?.node === node ? this.formatChoice : null;
       let changed;
       if (save && (input.value !== previous || placement)) {
@@ -4278,12 +4293,12 @@ class MindMapView extends FileView {
     this.stopCameraPan();
     this.cameraAnchor = null;
     const next = Math.max(0.2, Math.min(3, value));
-    if (this.zoomDiagnostics.enabled) {
+    if (this.diagnostics.enabled) {
       const now = performance.now();
       // Save before changing the transform in case the renderer resets mid-gesture.
       if (!pinchDelta || now - (this.lastZoomTrace ?? -Infinity) >= 250 || (next === .2 && next !== this.zoom)) {
         this.lastZoomTrace = now;
-        this.traceZoom("zoom", { target: +next.toFixed(3), input: pinchDelta ? "pinch" : "control" });
+        this.traceMap("zoom", { target: +next.toFixed(3), input: pinchDelta ? "pinch" : "control" });
       }
     }
     if (next !== this.zoom) {
@@ -5219,8 +5234,8 @@ module.exports = class NotMindmap extends Plugin {
     addIcon("nmm-add-child", '<g transform="scale(4)" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="9" width="5" height="6" rx="1"/><rect x="17.5" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-3-3 3 3-3 3"/></g>');
     addIcon("nmm-add-sibling", '<g transform="rotate(90 50 50) scale(4)" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="9" width="5" height="6" rx="1"/><rect x="17.5" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-3-3 3 3-3 3"/></g>');
     addIcon("nmm-add-above", '<g transform="rotate(-90 50 50) scale(4)" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="9" width="5" height="6" rx="1"/><rect x="17.5" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-3-3 3 3-3 3"/></g>');
-    const zoomDiagnostics = installZoomDiagnostics(this);
-    this.registerView(VIEW, leaf => new MindMapView(leaf, zoomDiagnostics));
+    this.diagnostics = installDiagnostics(this);
+    this.registerView(VIEW, leaf => new MindMapView(leaf, this.diagnostics));
     this.app.workspace.onLayoutReady(() => this.app.workspace.detachLeavesOfType(REFERENCE_VIEW));
     this.addCommand({
       id: "open-mind-map",
@@ -5264,10 +5279,12 @@ module.exports = class NotMindmap extends Plugin {
         await leaf.view.save();
       }
       markdownReturn.delete(leaf);
+      this.diagnostics.record("switch-to-map");
       await leaf.setViewState({ type: VIEW, state: { file: file.path }, active: true });
       await this.app.workspace.revealLeaf(leaf);
       if (leaf.view.file === file) leaf.view.returnFromMarkdown(saved?.file === file ? saved : null, line);
     } catch (error) {
+      this.diagnostics.recordError("operation-error", error, { operation: "open-map" });
       const message = error?.message || String(error);
       new Notice("NotMindmap · " + message);
       console.error("NotMindmap: " + (error?.stack || message));
