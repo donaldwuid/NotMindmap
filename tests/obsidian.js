@@ -2131,6 +2131,36 @@
       check(added.contains(document.activeElement), "The new table did not receive edit focus");
     },
 
+    async "Mobile overview reduces detail while keeping card and connector geometry"() {
+      const source = "# Root ^root\n\n| Column |\n| --- |\n| Value |\n";
+      const { view, read } = await open("mobile overview", source);
+      const table = view.canvas.querySelector(".nmm-table-wrap");
+      const cell = table.querySelector(".nmm-cell");
+      const root = card(view, "root");
+      const image = root.querySelector(".nmm-node-text").createEl("img", {
+        attr: { width: "40", height: "30", alt: "" },
+      });
+      view.touchUI = true;
+      view.setZoom(.31);
+      const cardSize = [root.offsetWidth, root.offsetHeight, table.offsetWidth, table.offsetHeight];
+      const paths = [...view.svg.querySelectorAll("path")].map(path => path.getAttribute("d"));
+      check(paths.length > 1, "The fixture did not produce a connector");
+      view.setZoom(.20);
+      check(view.canvas.classList.contains("nmm-mobile-overview") &&
+        [table, cell, image].every(element => getComputedStyle(element).visibility === "hidden"),
+        "Mobile overview did not hide heavy content");
+      check(JSON.stringify([root.offsetWidth, root.offsetHeight, table.offsetWidth, table.offsetHeight]) ===
+        JSON.stringify(cardSize) && JSON.stringify([...view.svg.querySelectorAll("path")].map(path => path.getAttribute("d"))) ===
+        JSON.stringify(paths), "Mobile overview changed layout or connector geometry");
+      view.setZoom(.31);
+      check([table, cell, image].every(element => getComputedStyle(element).visibility === "visible"),
+        "Zooming in did not restore full detail");
+      view.touchUI = false;
+      view.setZoom(.20);
+      check(getComputedStyle(cell).visibility === "visible" && await read() === source,
+        "Mobile overview affected desktop rendering or Markdown");
+    },
+
     async "Scroll a large table while keeping its first row and column frozen"() {
       const columns = Array.from({ length: 12 }, (_, i) => "Column " + (i + 1));
       const row = cells => "| " + cells.join(" | ") + " |";

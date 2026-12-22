@@ -419,6 +419,13 @@
   box-shadow: inset 0 1px color-mix(in srgb, var(--text-normal) 4%, transparent), 0 2px 4px rgb(0 0 0 / 5%);
   z-index: 1;
 }
+/* Keep the same layout while reducing paint work at mobile overview scales. */
+.nmm-mobile-overview .nmm-card:not(.nmm-root) { background: var(--background-primary); }
+.nmm-mobile-overview .nmm-card { box-shadow: none; }
+.nmm-mobile-overview .nmm-node-markers button { filter: none; }
+.nmm-mobile-overview :is(.nmm-table-wrap, .nmm-table-wrap *, .nmm-node-text img, .nmm-image-handle) {
+  visibility: hidden;
+}
 .nmm-card:focus-within, .nmm-card:hover { border-color: var(--background-modifier-border-hover); }
 .nmm-card.nmm-target, .nmm-card.nmm-selected { border-color: var(--nmm-line); outline: 1px solid var(--nmm-line); }
 .nmm-card.nmm-boundary-member { border-color: var(--nmm-boundary); }

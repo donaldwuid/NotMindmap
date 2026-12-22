@@ -10,6 +10,7 @@ const REFERENCE_VIEW = "notmindmap-reference";
 const SVG = "http://www.w3.org/2000/svg";
 const HOLD_MS = 500;
 const TOUCH_SLOP = 9;
+const MOBILE_OVERVIEW_ZOOM = .30;
 const DOUBLE_TAP_MS = 320;
 const MODE_LABEL = "Mindmap Mode";
 const FOCUS_KEYS = {
@@ -165,6 +166,7 @@ class MindMapView extends FileView {
       view: this.markerId,
       zoom: +this.zoom.toFixed(3),
       visibleNodes: this.cards.size,
+      overview: Boolean(this.canvas?.classList.contains("nmm-mobile-overview")),
       totalNodes: this.doc?.nodes.length ?? 0,
       focus: this.nodeFocus ? "reading" : this.selectionFocus ? "selection" : this.branchFocus ? "branch" : "off",
       ...details,
@@ -4355,6 +4357,7 @@ class MindMapView extends FileView {
       const box = this.box(card);
       this.pan = { x: anchor.x - box.left * this.zoom, y: anchor.y - box.top * this.zoom };
     }
+    this.canvas.classList.toggle("nmm-mobile-overview", this.touchUI && this.zoom <= MOBILE_OVERVIEW_ZOOM);
     this.stage.style.transform = "translate(" + this.pan.x + "px, " + this.pan.y + "px) scale(" + this.zoom + ")";
     if (deferLight) {
       this.focusLight.zoom = this.zoom;
