@@ -302,13 +302,21 @@ class MindMapView extends FileView {
     this.canvas.addEventListener("pointercancel", event => this.endTouch(event, true));
     this.canvas.addEventListener("lostpointercapture", event => this.endTouch(event, true));
     this.canvas.addEventListener("touchstart", event => {
-      if (event.touches.length > 1 && this.touchGesture) {
-        clearTimeout(this.touchHold);
-        if (!this.touchGesture.pinched) this.traceMap("pinch-start");
-        this.touchGesture.pinched = true;
-        this.touchGesture.held = false;
-      }
-    }, { passive: true });
+      if (!this.touchGesture || Array.from(event.touches).filter(touch => this.canvas.contains(touch.target)).length < 2) return;
+      // WebKit can dispatch a native magnification gesture alongside pointer events.
+      if (event.cancelable) event.preventDefault();
+      clearTimeout(this.touchHold);
+      if (!this.touchGesture.pinched) this.traceMap("pinch-start");
+      this.touchGesture.pinched = true;
+      this.touchGesture.held = false;
+    }, { passive: false });
+    const preventNativePinch = event => {
+      if (!this.touchGesture?.pinched || !event.cancelable) return;
+      event.preventDefault();
+      if (event.type === "gesturestart") this.traceMap("native-pinch-prevented");
+    };
+    this.canvas.addEventListener("gesturestart", preventNativePinch);
+    this.canvas.addEventListener("gesturechange", preventNativePinch);
     this.canvas.addEventListener("click", event => {
       if (this.suppressTouchClick && (event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents)) {
         this.suppressTouchClick = false;

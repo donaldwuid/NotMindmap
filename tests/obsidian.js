@@ -1433,6 +1433,13 @@
       const zoom = view.zoom;
       touch(canvas, "pointerdown", x, y);
       touch(canvas, "pointerdown", x + 50, y, 2);
+      const nativeTouch = new Event("touchstart", { bubbles: true, cancelable: true });
+      Object.defineProperty(nativeTouch, "touches", { value: [{ target: canvas }, { target: view.stage }] });
+      check(!canvas.dispatchEvent(nativeTouch), "An active map pinch allowed native touch magnification");
+      for (const type of ["gesturestart", "gesturechange"]) {
+        const nativeGesture = new Event(type, { bubbles: true, cancelable: true });
+        check(!canvas.dispatchEvent(nativeGesture), "An active map pinch allowed " + type);
+      }
       touch(canvas, "pointermove", x + 75, y, 2);
       touch(canvas, "pointerup", x + 75, y, 2);
       touch(canvas, "pointerup", x, y);
