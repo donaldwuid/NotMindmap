@@ -173,6 +173,18 @@ class MindMapView extends FileView {
     });
   }
 
+  tracePan(event) {
+    if (!this.diagnostics.enabled) return;
+    const viewport = this.canvas.getBoundingClientRect();
+    let viewportNodes = 0;
+    for (const card of this.cards.values()) {
+      const bounds = card.getBoundingClientRect();
+      if (bounds.right > viewport.left && bounds.left < viewport.right &&
+          bounds.bottom > viewport.top && bounds.top < viewport.bottom) viewportNodes++;
+    }
+    this.traceMap(event, { viewportNodes });
+  }
+
   async onOpen() {
     this.traceMap("view-open");
     this.contentEl.addClass("nmm");
@@ -873,7 +885,7 @@ class MindMapView extends FileView {
     const origin = gesture.dragged ? previous : gesture.start;
     if (!gesture.panning) {
       gesture.panning = true;
-      this.traceMap("pan-start");
+      this.tracePan("pan-start");
     }
     gesture.dragged = true;
     this.cameraAnchor = null;
@@ -893,8 +905,8 @@ class MindMapView extends FileView {
     const gesture = this.touchGesture;
     this.touchGesture = null;
     if (gesture.pinched) this.traceMap(gesture.canceled ? "pinch-cancel" : "pinch-end");
-    if (gesture.panning) this.traceMap(gesture.canceled ? "pan-cancel" : "pan-end");
     if (this.touchCameraFrame) this.applyCamera(true);
+    if (gesture.panning) this.tracePan(gesture.canceled ? "pan-cancel" : "pan-end");
     const lastTap = this.lastNodeTap;
     this.lastNodeTap = null;
     if (gesture.canceled || gesture.pinched || gesture.held) {
@@ -2208,9 +2220,9 @@ class MindMapView extends FileView {
   stopCameraPan() {
     if (!this.cameraPan) return;
     const { animation, timer } = this.cameraPan;
-    const transform = this.stage.ownerDocument.defaultView.getComputedStyle(this.stage).transform;
-    const matrix = new DOMMatrix(transform);
-    this.pan = { x: matrix.e, y: matrix.f };
+    const style = this.stage.ownerDocument.defaultView.getComputedStyle(this.stage);
+    const matrix = new DOMMatrix(style.transform);
+    this.pan = { x: matrix.e + (parseFloat(style.left) || 0), y: matrix.f + (parseFloat(style.top) || 0) };
     clearTimeout(timer);
     animation.cancel();
     this.cameraPan = null;
@@ -2220,11 +2232,14 @@ class MindMapView extends FileView {
   panCameraTo(target, duration, easing = "cubic-bezier(.22,.61,.36,1)") {
     if (target.x === this.pan.x && target.y === this.pan.y) return;
     const owner = this.canvas.ownerDocument.defaultView;
-    const from = this.stage.style.transform;
+    const position = () => ({
+      left: this.stage.style.left, top: this.stage.style.top, transform: this.stage.style.transform,
+    });
+    const from = position();
     this.pan = target;
     this.applyCamera();
     if (owner.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const animation = this.stage.animate([{ transform: from }, { transform: this.stage.style.transform }],
+    const animation = this.stage.animate([from, position()],
       { duration, easing });
     const timer = setTimeout(() => {
       animation.cancel();
@@ -4357,8 +4372,14 @@ class MindMapView extends FileView {
       const box = this.box(card);
       this.pan = { x: anchor.x - box.left * this.zoom, y: anchor.y - box.top * this.zoom };
     }
-    this.canvas.classList.toggle("nmm-mobile-overview", this.touchUI && this.zoom <= MOBILE_OVERVIEW_ZOOM);
-    this.stage.style.transform = "translate(" + this.pan.x + "px, " + this.pan.y + "px) scale(" + this.zoom + ")";
+    const overview = this.touchUI && this.zoom <= MOBILE_OVERVIEW_ZOOM;
+    this.canvas.classList.toggle("nmm-mobile-overview", overview);
+    // Keep the scale transform static while panning a large stage in mobile overview.
+    this.stage.style.left = (overview ? this.pan.x : 0) + "px";
+    this.stage.style.top = (overview ? this.pan.y : 0) + "px";
+    const scale = "scale(" + this.zoom + ")";
+    const transform = overview ? scale : "translate(" + this.pan.x + "px, " + this.pan.y + "px) " + scale;
+    if (this.stage.style.transform !== transform) this.stage.style.transform = transform;
     if (deferLight) {
       this.focusLight.zoom = this.zoom;
       if (this.nodeFocus || this.focusLight.selection || this.focusLight.fading) this.focusLight.requestFrame();

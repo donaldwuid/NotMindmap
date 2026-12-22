@@ -2152,7 +2152,18 @@
       check(JSON.stringify([root.offsetWidth, root.offsetHeight, table.offsetWidth, table.offsetHeight]) ===
         JSON.stringify(cardSize) && JSON.stringify([...view.svg.querySelectorAll("path")].map(path => path.getAttribute("d"))) ===
         JSON.stringify(paths), "Mobile overview changed layout or connector geometry");
+      const bounds = root.getBoundingClientRect();
+      const transform = view.stage.style.transform;
+      const [x, y] = center(view.canvas);
+      touch(view.canvas, "pointerdown", x, y);
+      touch(view.canvas, "pointermove", x + 41, y + 27);
+      touch(view.canvas, "pointerup", x + 41, y + 27);
+      const moved = root.getBoundingClientRect();
+      check(view.stage.style.transform === transform && Math.abs(moved.left - bounds.left - 41) < 1 &&
+        Math.abs(moved.top - bounds.top - 27) < 1, "Overview pan changed the scale transform or moved by the wrong distance");
       view.setZoom(.31);
+      check(view.stage.style.left === "0px" && view.stage.style.top === "0px",
+        "Fixed overview offsets persisted after zooming in");
       check([table, cell, image].every(element => getComputedStyle(element).visibility === "visible"),
         "Zooming in did not restore full detail");
       view.touchUI = false;
