@@ -869,11 +869,15 @@ class MindMapView extends FileView {
       return;
     }
     const origin = gesture.dragged ? previous : gesture.start;
+    if (!gesture.panning) {
+      gesture.panning = true;
+      this.traceMap("pan-start");
+    }
     gesture.dragged = true;
     this.cameraAnchor = null;
     this.pan.x += point.x - origin.x;
     this.pan.y += point.y - origin.y;
-    this.applyCamera(true);
+    this.requestTouchCamera();
   }
 
   endTouch(event, canceled = false) {
@@ -887,6 +891,8 @@ class MindMapView extends FileView {
     const gesture = this.touchGesture;
     this.touchGesture = null;
     if (gesture.pinched) this.traceMap(gesture.canceled ? "pinch-cancel" : "pinch-end");
+    if (gesture.panning) this.traceMap(gesture.canceled ? "pan-cancel" : "pan-end");
+    if (this.touchCameraFrame) this.applyCamera(true);
     const lastTap = this.lastNodeTap;
     this.lastNodeTap = null;
     if (gesture.canceled || gesture.pinched || gesture.held) {
@@ -938,6 +944,7 @@ class MindMapView extends FileView {
   }
 
   clearTouch() {
+    this.cancelTouchCamera();
     clearTimeout(this.touchHold);
     clearTimeout(this.touchMenu);
     this.touchPoints.clear();
@@ -4322,10 +4329,26 @@ class MindMapView extends FileView {
       this.pan.x += pinchDelta.x;
       this.pan.y += pinchDelta.y;
     }
-    this.applyCamera(Boolean(pinchDelta));
+    if (pinchDelta) this.requestTouchCamera();
+    else this.applyCamera();
+  }
+
+  requestTouchCamera() {
+    if (this.touchCameraFrame) return;
+    this.touchCameraFrame = requestAnimationFrame(() => {
+      this.touchCameraFrame = 0;
+      this.applyCamera(true);
+    });
+  }
+
+  cancelTouchCamera() {
+    if (!this.touchCameraFrame) return;
+    cancelAnimationFrame(this.touchCameraFrame);
+    this.touchCameraFrame = 0;
   }
 
   applyCamera(deferLight = false) {
+    this.cancelTouchCamera();
     const anchor = this.cameraAnchor;
     const card = anchor && this.cards.get(anchor.node);
     if (card) {

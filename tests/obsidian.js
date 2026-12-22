@@ -1427,9 +1427,16 @@
       const [x, y] = center(canvas);
       const before = { ...view.pan };
       touch(canvas, "pointerdown", x, y);
+      const beforeTransform = view.stage.style.transform;
+      touch(canvas, "pointermove", x + 20, y + 15);
+      const frame = view.touchCameraFrame;
       touch(canvas, "pointermove", x + 40, y + 25);
+      check(frame && view.touchCameraFrame === frame && view.stage.style.transform === beforeTransform,
+        "Touch pan did not coalesce camera writes");
       touch(canvas, "pointerup", x + 40, y + 25);
-      check(view.pan.x === before.x + 40 && view.pan.y === before.y + 25, "Touch did not pan the canvas");
+      check(view.pan.x === before.x + 40 && view.pan.y === before.y + 25 &&
+        view.stage.style.transform !== beforeTransform && !view.touchCameraFrame,
+        "Touch pan did not apply the final position on release");
       const zoom = view.zoom;
       touch(canvas, "pointerdown", x, y);
       touch(canvas, "pointerdown", x + 50, y, 2);
@@ -1455,12 +1462,14 @@
       try {
         touch(canvas, "pointermove", x, y, 2);
         const minimum = view.zoom;
-        check(minimum === .2 && updates === 1 && [view.pan.x, view.pan.y].every(Number.isFinite),
-          "Pinch at coincident touch points did not clamp and update the camera once");
+        const frame = view.touchCameraFrame;
+        check(minimum === .2 && frame && updates === 0 && [view.pan.x, view.pan.y].every(Number.isFinite),
+          "Pinch at coincident touch points did not clamp and queue a camera update");
         touch(canvas, "pointermove", x, y, 2);
-        check(view.zoom === minimum && updates === 1, "A stationary pinch repainted at minimum zoom");
+        check(view.zoom === minimum && view.touchCameraFrame === frame, "A stationary pinch changed the queued frame");
         touch(canvas, "pointermove", x + 5, y, 2);
-        check(view.zoom > minimum && updates === 2, "Spreading coincident touches did not zoom back in");
+        check(view.zoom > minimum && view.touchCameraFrame === frame && updates === 0,
+          "Spreading coincident touches did not coalesce the new zoom into the queued frame");
       } finally {
         view.applyCamera = camera;
         touch(canvas, "pointerup", x + 5, y, 2);
