@@ -37,6 +37,91 @@ let nextView = 0;
 let speechInitialization;
 let speakingView;
 
+const ZOOM_TRACE_KEY = "notmindmap.zoom-diagnostics";
+
+function installZoomDiagnostics(plugin) {
+  let trace = { enabled: false, events: [] };
+  try {
+    const saved = JSON.parse(localStorage.getItem(ZOOM_TRACE_KEY));
+    if (typeof saved?.enabled === "boolean" && Array.isArray(saved.events)) trace = saved;
+  } catch {
+    // Storage may be unavailable in this window.
+  }
+  const run = Date.now();
+  const persist = () => {
+    try {
+      localStorage.setItem(ZOOM_TRACE_KEY, JSON.stringify(trace));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const record = (event, details = {}) => {
+    if (!trace.enabled) return false;
+    trace.events.push({ time: new Date().toISOString(), run, event, ...details });
+    if (trace.events.length > 160) trace.events.shift();
+    return persist();
+  };
+  const environment = { version: plugin.manifest.version, mobile: Platform.isMobile };
+
+  plugin.addCommand({
+    id: "start-zoom-diagnostics",
+    name: "Start zoom diagnostics",
+    callback: () => {
+      trace = { enabled: true, events: [] };
+      if (record("capture-start", environment)) {
+        plugin.app.workspace.getActiveViewOfType(MindMapView)?.traceZoom("active-map");
+        new Notice("NotMindmap zoom diagnostics are recording.");
+      } else {
+        trace.enabled = false;
+        new Notice("NotMindmap could not save zoom diagnostics.");
+      }
+    },
+  });
+  plugin.addCommand({
+    id: "export-zoom-diagnostics",
+    name: "Stop and export zoom diagnostics",
+    checkCallback: checking => {
+      if (!trace.events.length) return false;
+      if (!checking) void exportZoomDiagnostics(plugin.app, trace, record, persist);
+      return true;
+    },
+  });
+
+  record("plugin-loaded", environment);
+  plugin.register(() => record("plugin-unloaded"));
+  plugin.registerDomEvent(document, "visibilitychange", () => record("visibility", { state: document.visibilityState }));
+  plugin.registerDomEvent(window, "pagehide", event => record("page-hide", { persisted: event.persisted }));
+  const recordError = (event, error) => {
+    if (!trace.enabled || !error) return;
+    // Keep plugin line numbers only. Error strings and paths may contain note data.
+    const frame = String(error.stack || "").split("\n")
+      .find(line => /[\\/]notmindmap[\\/]main\.js:\d+:\d+/.test(line));
+    record(event, { site: frame?.match(/main\.js:(\d+:\d+)/)?.[1] ?? null });
+  };
+  plugin.registerDomEvent(window, "error", event => recordError("script-error", event.error));
+  plugin.registerDomEvent(window, "unhandledrejection", event => recordError("unhandled-rejection", event.reason));
+  return { get enabled() { return trace.enabled; }, record };
+}
+
+async function exportZoomDiagnostics(app, trace, record, persist) {
+  if (trace.enabled) {
+    record("capture-stop");
+    trace.enabled = false;
+    persist();
+  }
+  try {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const events = trace.events.map(event => JSON.stringify(event)).join("\n");
+    const fence = String.fromCharCode(96).repeat(3);
+    const report = "# NotMindmap zoom diagnostics\n\n" + fence + "\n" + events + "\n" + fence + "\n";
+    const file = await app.vault.create("NotMindmap Zoom Diagnostics " + stamp + ".md", report);
+    await app.workspace.getLeaf("tab").openFile(file);
+  } catch {
+    new Notice("NotMindmap could not open the diagnostics report. Try exporting again.");
+  }
+}
+
 function preloadSystemVoices() {
   if (!speechInitialization) {
     speechInitialization = easySpeech.init().catch(() => { speechInitialization = null; });
@@ -45,8 +130,9 @@ function preloadSystemVoices() {
 }
 
 class MindMapView extends FileView {
-  constructor(leaf) {
+  constructor(leaf, zoomDiagnostics) {
     super(leaf);
+    this.zoomDiagnostics = zoomDiagnostics;
     this.navigation = true;
     this.markerId = "nmm-arrow-" + nextView++;
     this.collapsed = new Set();
@@ -72,7 +158,20 @@ class MindMapView extends FileView {
   getIcon() { return "git-fork"; }
   canAcceptExtension(extension) { return extension === "md"; }
 
+  traceZoom(event, details) {
+    if (!this.zoomDiagnostics.enabled) return;
+    this.zoomDiagnostics.record(event, {
+      view: this.markerId,
+      zoom: +this.zoom.toFixed(3),
+      visibleNodes: this.cards.size,
+      totalNodes: this.doc?.nodes.length ?? 0,
+      focus: this.nodeFocus ? "reading" : this.selectionFocus ? "selection" : this.branchFocus ? "branch" : "off",
+      ...details,
+    });
+  }
+
   async onOpen() {
+    this.traceZoom("view-open");
     this.contentEl.addClass("nmm");
     this.touchUI = Platform.isMobile || this.contentEl.ownerDocument.defaultView.matchMedia("(pointer: coarse)").matches;
     this.contentEl.classList.toggle("nmm-touch", this.touchUI);
@@ -204,6 +303,7 @@ class MindMapView extends FileView {
     this.canvas.addEventListener("touchstart", event => {
       if (event.touches.length > 1 && this.touchGesture) {
         clearTimeout(this.touchHold);
+        if (!this.touchGesture.pinched) this.traceZoom("pinch-start");
         this.touchGesture.pinched = true;
         this.touchGesture.held = false;
       }
@@ -252,7 +352,11 @@ class MindMapView extends FileView {
       if (owner.visibilityState === "visible" && (this.nodeFocus || this.selectionFocus)) this.syncFocusLight();
       if (owner.visibilityState === "hidden") this.stopFocusSpeech();
     });
-    this.registerDomEvent(this.focusLight.bitmap, "contextrestored", () => this.syncFocusLight());
+    this.registerDomEvent(this.focusLight.bitmap, "contextlost", () => this.traceZoom("focus-canvas-lost"));
+    this.registerDomEvent(this.focusLight.bitmap, "contextrestored", () => {
+      this.traceZoom("focus-canvas-restored");
+      this.syncFocusLight();
+    });
     this.createFocusNavigation();
     this.focusTextReady = new WeakMap();
     this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => {
@@ -460,6 +564,7 @@ class MindMapView extends FileView {
     this.pan = { x: 0, y: 0 };
     await this.reload(file);
     if (this.touchUI && this.file === file) this.placeInitialRoot();
+    this.traceZoom("note-loaded");
   }
 
   updateThemeColors() {
@@ -520,6 +625,7 @@ class MindMapView extends FileView {
   }
 
   async onUnloadFile() {
+    this.traceZoom("note-unload");
     this.formatChoice = null;
     this.activeMapMenu?.hide();
     this.activeMapMenu = null;
@@ -565,6 +671,7 @@ class MindMapView extends FileView {
   }
 
   async onClose() {
+    this.traceZoom("view-close");
     this.activeMapMenu?.hide();
     this.activeMapMenu = null;
     this.rememberMap();
@@ -685,6 +792,7 @@ class MindMapView extends FileView {
     if (this.touchPoints.size > 1) {
       clearTimeout(this.touchHold);
       this.suppressTouchClick = true;
+      if (this.touchPoints.size === 2 && !this.touchGesture.pinched) this.traceZoom("pinch-start");
       this.touchGesture.pinched = true;
       this.touchGesture.held = false;
       this.dropPreview = null;
@@ -768,6 +876,7 @@ class MindMapView extends FileView {
     clearTimeout(this.touchHold);
     const gesture = this.touchGesture;
     this.touchGesture = null;
+    if (gesture.pinched) this.traceZoom(gesture.canceled ? "pinch-cancel" : "pinch-end");
     const lastTap = this.lastNodeTap;
     this.lastNodeTap = null;
     if (gesture.canceled || gesture.pinched || gesture.held) {
@@ -4169,6 +4278,14 @@ class MindMapView extends FileView {
     this.stopCameraPan();
     this.cameraAnchor = null;
     const next = Math.max(0.2, Math.min(3, value));
+    if (this.zoomDiagnostics.enabled) {
+      const now = performance.now();
+      // Save before changing the transform in case the renderer resets mid-gesture.
+      if (!pinchDelta || now - (this.lastZoomTrace ?? -Infinity) >= 250 || (next === .2 && next !== this.zoom)) {
+        this.lastZoomTrace = now;
+        this.traceZoom("zoom", { target: +next.toFixed(3), input: pinchDelta ? "pinch" : "control" });
+      }
+    }
     if (next !== this.zoom) {
       const rect = this.canvas.getBoundingClientRect();
       const x = event ? event.clientX - rect.left : rect.width / 2;
@@ -5102,7 +5219,8 @@ module.exports = class NotMindmap extends Plugin {
     addIcon("nmm-add-child", '<g transform="scale(4)" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="9" width="5" height="6" rx="1"/><rect x="17.5" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-3-3 3 3-3 3"/></g>');
     addIcon("nmm-add-sibling", '<g transform="rotate(90 50 50) scale(4)" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="9" width="5" height="6" rx="1"/><rect x="17.5" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-3-3 3 3-3 3"/></g>');
     addIcon("nmm-add-above", '<g transform="rotate(-90 50 50) scale(4)" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="9" width="5" height="6" rx="1"/><rect x="17.5" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-3-3 3 3-3 3"/></g>');
-    this.registerView(VIEW, leaf => new MindMapView(leaf));
+    const zoomDiagnostics = installZoomDiagnostics(this);
+    this.registerView(VIEW, leaf => new MindMapView(leaf, zoomDiagnostics));
     this.app.workspace.onLayoutReady(() => this.app.workspace.detachLeavesOfType(REFERENCE_VIEW));
     this.addCommand({
       id: "open-mind-map",
