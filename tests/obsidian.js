@@ -718,7 +718,7 @@
       key(title(view, "b1"), "w");
       check(view.nodeFocus.node.id === "a1", "Up did not cross back to the previous branch");
       key(title(view, "a1"), "ArrowRight");
-      check(view.nodeFocus.node.id === "b" && view.focusOrderLabel.textContent === "Depth-first",
+      check(view.nodeFocus.node.id === "b",
         "Right did not continue in depth-first order after a leaf");
       key(title(view, "b"), "ArrowLeft");
       check(view.nodeFocus.node.id === "root" && button("Parent").disabled,
@@ -726,7 +726,7 @@
       view.exitFocus();
     },
 
-    async "Step through focus by breadth, depth, and actual visit history"() {
+    async "Read depth-first and replay actual focus visits"() {
       const source = "# Root ^root\n\n- A ^a\n  - A1 ^a1\n    - A11 ^a11\n  - A2 ^a2\n- B ^b\n  - B1 ^b1\n";
       const { view, read } = await open("focus steps", source);
       await view.enterNodeFocus(view.doc.resolve("root"));
@@ -736,33 +736,35 @@
         press(" ");
         check(current() === id, message);
       };
-      check(view.stepBack.disabled && view.focusOrderLabel.textContent === "Breadth-first", "Focus did not start breadth-first");
+      check(view.stepBack.disabled, "There should be no previous visit on entry");
       stepTo("a", "Space did not visit the first child");
       const short = view.focusLight.flight?.duration;
-      stepTo("b", "Space did not finish the current level before descending");
-      stepTo("a1", "Breadth-first did not continue at the next level");
-      press(" ", { shiftKey: true });
-      check(current() === "b", "Shift+Space did not retrace the actual visit");
-      stepTo("a1", "Forward did not replay history");
-      press("a");
-      press("d");
-      check(current() === "a1" && view.focusOrderLabel.textContent === "Depth-first", "D did not switch to depth-first");
-      stepTo("a11", "Depth-first skipped the current subtree");
-      view.stepBack.click();
       press("s");
-      check(current() === "a2" && view.focusOrderLabel.textContent === "Breadth-first", "S did not switch back to breadth-first");
+      check(current() === "b", "Down did not jump to the next sibling");
+      press(" ", { shiftKey: true });
+      check(current() === "a", "Shift+Space did not retrace the actual visit");
+      stepTo("b", "Forward did not replay the sibling visit");
+      view.stepBack.click();
+      press("d");
+      check(current() === "a1", "Right did not open the first child");
+      stepTo("a11", "A new route retained the abandoned forward history");
+      stepTo("a2", "Space did not finish the branch before moving on");
+      press("w");
+      check(current() === "a1", "Up did not jump to the previous sibling");
       view.stepForward.click();
-      check(current() === "b1" && !view.stepForward.disabled, "A new route retained the abandoned forward history");
-      stepTo("a11", "Breadth-first missed the last level");
+      check(current() === "a11", "Up changed the reading order");
+      stepTo("a2", "Space did not continue to the next sibling subtree");
+      stepTo("b", "Space did not move to the next branch");
+      stepTo("b1", "Space did not finish the last branch");
       check(view.stepForward.disabled && await read() === source, "End of reading or Markdown was incorrect");
       if (short) {
         await until(() => !view.focusLight.flight, "The spotlight did not settle");
         const start = view.focusLight.position();
-        const peer = card(view, "b1").getBoundingClientRect();
+        const peer = card(view, "a11").getBoundingClientRect();
         const surface = view.surface.getBoundingClientRect();
         const distance = Math.hypot(peer.x - surface.x + peer.width / 2 - start.x - start.width / 2,
           peer.y - surface.y + peer.height / 2 - start.y - start.height / 2);
-        view.visitFocusNode(view.doc.resolve("b1"));
+        view.visitFocusNode(view.doc.resolve("a11"));
         check(Math.abs(distance / view.focusLight.flight.duration - (.65 * 5 / 3)) < .02,
           "The spotlight's duration was not proportional to travel distance");
       }

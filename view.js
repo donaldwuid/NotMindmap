@@ -1763,7 +1763,6 @@ class MindMapView extends FileView {
     this.setFocusSpeechEnabled(false);
     this.focusSearch = this.toolbarIcon(tools, "search", "Find nodes", () => this.findNode());
     this.toolbarIcon(tools, "x", "Exit Focus", () => this.exitFocus());
-    this.focusOrderLabel = nav.createSpan({ cls: "nmm-focus-order", attr: { role: "status" } });
     this.focusSpeechStatus = nav.createSpan({ cls: "nmm-focus-order nmm-speech-status", attr: { role: "status", hidden: true } });
   }
 
@@ -1921,8 +1920,6 @@ class MindMapView extends FileView {
   navigateFocus(direction) {
     const node = this.focusNeighbor(direction);
     if (!node) return;
-    if (direction === "child") this.nodeFocus.depthFirst = true;
-    else if (direction !== "parent") this.nodeFocus.depthFirst = false;
     this.visitFocusNode(node);
   }
 
@@ -1961,7 +1958,7 @@ class MindMapView extends FileView {
 
   nextFocusStep() {
     const state = this.nodeFocus;
-    return state.history[state.index + 1] ?? this.focusOrder(state.depthFirst).next.get(state.node);
+    return state.history[state.index + 1] ?? this.focusOrder(true).next.get(state.node);
   }
 
   stepFocus(back) {
@@ -1988,7 +1985,6 @@ class MindMapView extends FileView {
     }
     this.stepBack.disabled = this.nodeFocus.index === 0;
     this.stepForward.disabled = !this.nextFocusStep();
-    this.focusOrderLabel.setText(this.nodeFocus.depthFirst ? "Depth-first" : "Breadth-first");
     const activeButton = this.canvas.ownerDocument.activeElement;
     if (this.focusNavigation.contains(activeButton) && activeButton.disabled) {
       this.cards.get(this.nodeFocus.node)?.querySelector(".nmm-title")?.focus({ preventScroll: true });
@@ -2021,7 +2017,7 @@ class MindMapView extends FileView {
     this.selectedArrow = this.arrowEndpoint = null;
     this.nodeFocus = {
       node, returnView: this.captureView(), unfolded: new Set(),
-      depthFirst: false, history: [node], index: 0,
+      history: [node], index: 0,
     };
     this.traceMap("focus-enter");
     this.setFocusCard(this.cards.get(node));
