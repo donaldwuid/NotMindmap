@@ -2196,6 +2196,19 @@
       }
     },
 
+    async "Fit a table with only a little vertical overflow"() {
+      const { view } = await open("fit table", "# Root\n\n| Column |\n| --- |\n| Value |\n");
+      const scroll = view.canvas.querySelector(".nmm-table-scroll");
+      const grid = scroll.querySelector("table");
+      const limit = scroll.ownerDocument.defaultView.innerHeight / 2;
+      grid.style.height = limit + 16 + "px";
+      await until(() => scroll.clientHeight > limit && scroll.scrollHeight === scroll.clientHeight,
+        "A table just over half the window height did not fit in its card");
+      grid.style.height = limit + 80 + "px";
+      await until(() => Math.abs(scroll.clientHeight - limit) < 2 && scroll.scrollHeight > scroll.clientHeight,
+        "A substantially taller table did not return to the scrolling height limit");
+    },
+
     async "Scroll a large table while keeping its first row and column frozen"() {
       const columns = Array.from({ length: 12 }, (_, i) => "Column " + (i + 1));
       const row = cells => "| " + cells.join(" | ") + " |";
@@ -2209,9 +2222,9 @@
       const last = header.cells[header.cells.length - 1];
       await until(() => last.textContent.includes("Column 12"), "Table text did not render");
       const windowHeight = view.canvas.ownerDocument.defaultView.innerHeight;
-      check(Math.abs(parseFloat(getComputedStyle(scroll).maxHeight) - windowHeight * .5) < 1,
-        "The vertical scrolling threshold is not 50% of the window height");
       for (const row of scroll.querySelectorAll("tbody tr")) row.style.height = windowHeight / 10 + "px";
+      await until(() => Math.abs(parseFloat(getComputedStyle(scroll).maxHeight) - windowHeight * .5) < 1,
+        "A tall table did not use the default 50% height cap");
       check(scroll.scrollWidth > scroll.clientWidth && scroll.scrollHeight > scroll.clientHeight,
         "The table did not overflow in both directions");
       const start = scroll.getBoundingClientRect(), lastLeft = last.getBoundingClientRect().left;

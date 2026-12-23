@@ -670,11 +670,16 @@
 .nmm-table-wrap { margin: 5px 0; max-width: 100%; }
 .nmm .nmm-table-scroll {
   max-width: 100%;
-  max-height: 50vh;
+  --nmm-table-height-limit: 50;
+  --nmm-table-height-slack: 32px;
+  max-height: calc(var(--nmm-table-height-limit) * 1vh);
   overflow: auto;
   overscroll-behavior: contain;
   touch-action: pan-x pan-y;
   isolation: isolate;
+}
+.nmm .nmm-table-scroll.nmm-table-fit-height {
+  max-height: calc(var(--nmm-table-height-limit) * 1vh + var(--nmm-table-height-slack));
 }
 .nmm .nmm-table-expanded > .nmm-table-scroll { max-height: 86vh; }
 .nmm .nmm-table {

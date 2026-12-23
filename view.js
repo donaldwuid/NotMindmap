@@ -4361,6 +4361,12 @@ class MindMapView extends FileView {
     toggleSize.classList.add("nmm-table-size");
     wrapper.prepend(toggleSize);
     const updateOverflow = () => {
+      const owner = scroll.ownerDocument.defaultView;
+      const style = owner.getComputedStyle(scroll);
+      const limit = owner.innerHeight * parseFloat(style.getPropertyValue("--nmm-table-height-limit")) / 100;
+      const slack = parseFloat(style.getPropertyValue("--nmm-table-height-slack"));
+      const fullHeight = grid.offsetHeight + scroll.offsetHeight - scroll.clientHeight;
+      scroll.classList.toggle("nmm-table-fit-height", !expanded && fullHeight <= limit + slack);
       toggleSize.hidden = !expanded &&
         scroll.scrollWidth - scroll.clientWidth < Math.max(96, scroll.clientWidth * .25) &&
         scroll.scrollHeight - scroll.clientHeight < Math.max(96, scroll.clientHeight * .25);
