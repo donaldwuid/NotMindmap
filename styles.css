@@ -58,13 +58,15 @@
   .nmm-toolbar .nmm-more-tools { display: inline-flex; }
   .nmm-toolbar .nmm-extra-tools:not(.nmm-extra-open) { display: none; }
 }
-.nmm-touch .nmm-toolbar .nmm-more-tools { display: inline-flex; }
-.nmm-touch .nmm-extra-tools:not(.nmm-extra-open) { display: none; }
-@container (min-width: 340px) {
-  .nmm-touch .nmm-toolbar .nmm-extra-tools { display: contents; }
-  .nmm-touch .nmm-toolbar .nmm-extra-tools:not(.nmm-extra-open) > .nmm-secondary-tools { display: none; }
-  .nmm-touch .nmm-toolbar .nmm-extra-open > .nmm-secondary-tools { --nmm-overlay-position: absolute; }
+.nmm-touch .nmm-toolbar .nmm-more-tools:not([hidden]) { display: inline-flex; }
+.nmm-touch .nmm-toolbar .nmm-more-tools[hidden] { display: none; }
+.nmm-touch .nmm-toolbar .nmm-extra-tools {
+  display: flex;
+  position: absolute;
+  inset: calc(100% + 4px) 4px auto;
+  z-index: 1;
 }
+.nmm-touch .nmm-toolbar .nmm-extra-tools:not(.nmm-extra-open) { visibility: hidden; }
 @container (min-width: 460px) and (max-width: 860px) {
   .nmm:not(.nmm-touch) .nmm-toolbar .nmm-extra-tools { display: contents; }
   .nmm:not(.nmm-touch) .nmm-toolbar .nmm-extra-tools:not(.nmm-extra-open) > .nmm-secondary-tools { display: none; }
@@ -86,8 +88,11 @@
   background: var(--background-primary);
   box-shadow: var(--shadow-s);
 }
-@container (width < 340px) {
-  .nmm-touch .nmm-extra-open > .nmm-secondary-tools { padding: 0; border: 0; box-shadow: none; }
+.nmm-touch .nmm-toolbar .nmm-secondary-tools {
+  flex-wrap: wrap;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
 }
 @container (max-width: 459px) {
   .nmm:not(.nmm-touch) .nmm-extra-open > .nmm-secondary-tools { padding: 0; border: 0; box-shadow: none; }
@@ -149,14 +154,16 @@
   overflow-wrap: anywhere;
 }
 .nmm-touch .nmm-toolbar .nmm-markdown-button { padding-inline: 4px; }
+.nmm-touch .nmm-toolbar > button,
+.nmm-touch .nmm-toolbar .nmm-tool-group { flex: none; }
 .nmm-touch .nmm-tool-group { padding-inline-start: 2px; gap: 0; }
-.nmm-touch .nmm-toolbar button { min-width: 28px; height: 34px; }
+.nmm-touch .nmm-toolbar button { min-width: 30px; height: 36px; }
 .nmm-touch .nmm-toolbar .nmm-icon-button {
   box-sizing: border-box;
   flex: none;
-  width: 28px;
+  width: 30px;
 }
-.nmm-touch .nmm-toolbar svg { width: 13px; height: 13px; }
+.nmm-touch .nmm-toolbar svg { width: 17px; height: 17px; }
 .nmm-touch .nmm-toolbar .nmm-expand-controls button:last-child { min-width: 28px; }
 .nmm-touch .nmm-touch-hint { font-size: var(--font-ui-small); color: var(--text-muted); }
 .nmm-touch .nmm-branch { column-gap: 72px; }

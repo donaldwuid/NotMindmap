@@ -1381,41 +1381,36 @@
           quickAdds[0].getBoundingClientRect().left - fold.right >= 0 &&
           quickAdds[0].getBoundingClientRect().left - fold.right < 8 &&
           document.elementFromPoint(...center(quickAdds[0])) === quickAdds[0], "The node does not have one usable add button");
-        const controls = ["Undo", "Redo", "Add child", "Add sibling below", "Add sibling above", "More map controls"].map(button);
-        check(controls.every(el => Math.abs(el.getBoundingClientRect().top - controls[0].getBoundingClientRect().top) < 1),
-          "Primary controls did not fit on one line at phone width: " + JSON.stringify({
-            width: view.toolbar.clientWidth, controls: controls.map(el => [el.getAttribute("aria-label"), el.offsetWidth, el.offsetTop]),
-          }));
+        const controls = ["Back to Markdown", "Undo", "Redo", "Add child", "Add sibling below", "Add sibling above"].map(button);
         const more = button("More map controls");
         const foldButton = button("Collapse all");
         const levelButton = button("Expand to level…");
         const searchButton = button("Find nodes");
+        const inRow = el => el.getBoundingClientRect().width > 0 && within(el, view.toolbar);
         const width = view.contentEl.style.width;
-        view.contentEl.style.width = "340px";
-        const row = view.toolbar.getBoundingClientRect();
-        const primary = [button("Back to Markdown"), ...controls, foldButton, levelButton, button("Expand all")];
-        check(primary.every(el => {
-          const rect = el.getBoundingClientRect();
-          return rect.width > 0 && rect.left >= row.left && rect.right <= row.right &&
-            Math.abs(rect.top - more.getBoundingClientRect().top) < 1;
-        }), "Primary controls or folding overflowed the toolbar at 340px");
-        check(foldButton.getBoundingClientRect().width === 28 && !searchButton.getBoundingClientRect().width &&
-          levelButton.getBoundingClientRect().width === 28 &&
-          Math.abs(levelButton.getBoundingClientRect().top - more.getBoundingClientRect().top) < 1 &&
-          Math.abs(foldButton.getBoundingClientRect().top - more.getBoundingClientRect().top) < 1,
-          "At 340px the folding group did not fit on the primary row");
-        more.click();
-        check(searchButton.getBoundingClientRect().top > more.getBoundingClientRect().bottom,
-          "Search did not open below the main toolbar");
-        more.click();
-        view.contentEl.style.width = "330px";
-        check(!foldButton.getBoundingClientRect().width, "Folding should move to More at 330px");
+        view.contentEl.style.width = "320px";
+        await until(() => inRow(more) && !inRow(foldButton), "Folding should move to More at 320px");
+        check([...controls, more].every(inRow), "Primary controls spilled outside the toolbar at 320px");
+        check(button("Undo").querySelector("svg").getBoundingClientRect().width >= 16, "Mobile toolbar icons are too small");
         const canvasTop = view.canvas.getBoundingClientRect().top;
         more.click();
-        view.contentEl.style.width = width;
-        check(button("Collapse all").getBoundingClientRect().width > 0 &&
+        check(foldButton.getBoundingClientRect().top > more.getBoundingClientRect().bottom &&
           view.canvas.getBoundingClientRect().top === canvasTop, "More controls did not open as an overlay");
+        view.contentEl.style.width = "355px";
+        await until(() => [foldButton, levelButton, button("Expand all")].every(inRow) && !inRow(searchButton),
+          "Folding should fit before Search at 355px");
+        check(searchButton.getBoundingClientRect().top > more.getBoundingClientRect().bottom,
+          "Search did not stay in More while it was open");
         more.click();
+        view.contentEl.style.width = "390px";
+        await until(() => inRow(searchButton), "Search should use the available space at 390px");
+        check([...controls, foldButton, levelButton, searchButton, more].every(inRow),
+          "Inline controls or More spilled outside the toolbar at 390px");
+        view.contentEl.style.width = "720px";
+        await until(() => more.hidden && inRow(button("Select multiple nodes")),
+          "More did not disappear once all groups fit");
+        view.contentEl.style.width = width;
+        await until(() => inRow(more), "More did not return at phone width");
         const menuEntry = await hold(title(view, "branch"), "Move node");
         const labels = [...menuEntry.closest(".menu").querySelectorAll(".menu-item")].map(el => el.textContent.trim());
         const order = ["Move node", "Add child", "Add sibling", "Cut", "Copy"].map(label => labels.indexOf(label));

@@ -248,6 +248,10 @@ class MindMapView extends FileView {
           !nodes.contains(event.relatedTarget)) void editor.finish(true);
     });
 
+    const closeExtra = () => {
+      extraToggle.setAttribute("aria-expanded", "false");
+      extra.classList.remove("nmm-extra-open");
+    };
     const extraToggle = this.toolbarIcon(this.toolbar, "ellipsis", "More map controls", () => {
       const expanded = extraToggle.getAttribute("aria-expanded") !== "true";
       extraToggle.setAttribute("aria-expanded", String(expanded));
@@ -296,6 +300,36 @@ class MindMapView extends FileView {
       const selection = secondary.createDiv("nmm-tool-group");
       this.selectModeButton = this.toolbarIcon(selection, "square-dashed", "Select multiple nodes", () => this.toggleTouchSelection());
       this.selectModeButton.setAttribute("aria-pressed", "false");
+      secondary.prepend(folding);
+      const groups = [...secondary.children];
+      const fitToolbar = () => {
+        const width = this.toolbar.clientWidth;
+        if (!width) return;
+        const style = this.toolbar.ownerDocument.defaultView.getComputedStyle(this.toolbar);
+        const gap = parseFloat(style.columnGap);
+        const available = width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const required = [markdown, editing, nodes].reduce((sum, el) => sum + el.getBoundingClientRect().width, 2 * gap);
+        const groupWidths = groups.map(el => el.getBoundingClientRect().width + gap);
+        const allFit = required + groupWidths.reduce((sum, w) => sum + w, 0) <= available;
+        extraToggle.hidden = allFit;
+        if (allFit) closeExtra();
+        let used = required + (allFit ? 0 : extraToggle.getBoundingClientRect().width + gap);
+        let count = 0;
+        // Keep the longest prefix of groups that fits beside the primary controls.
+        while (count < groups.length && used + groupWidths[count] <= available) {
+          used += groupWidths[count++];
+        }
+        for (let i = groups.length - 1; i >= count; i--) {
+          if (groups[i].parentElement !== secondary) secondary.prepend(groups[i]);
+        }
+        for (let i = 0; i < count; i++) {
+          if (groups[i].parentElement !== this.toolbar) this.toolbar.insertBefore(groups[i], extra);
+        }
+      };
+      const toolbarObserver = new ResizeObserver(fitToolbar);
+      for (const el of [this.toolbar, markdown, editing, nodes, ...groups]) toolbarObserver.observe(el);
+      this.register(() => toolbarObserver.disconnect());
+      fitToolbar();
     }
     this.status = this.toolbar.createSpan("nmm-status");
     this.status.setAttribute("role", "status");
@@ -312,7 +346,7 @@ class MindMapView extends FileView {
     this.contentEl.addEventListener("click", dismissReference, true);
     this.contentEl.addEventListener("pointerdown", event => {
       if (!extra.contains(event.target) && !extraToggle.contains(event.target) && extra.classList.contains("nmm-extra-open")) {
-        extraToggle.click();
+        closeExtra();
       }
     });
     this.updateThemeColors();

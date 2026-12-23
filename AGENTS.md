@@ -18,6 +18,7 @@ Prioritize desktop and mobile experience and verification, then tables, summarie
 ## Spatial meaning and visual restraint
 
 - Aim for a quiet, minimal overall composition with carefully finished details. Give every visible control an immediate purpose. Frequent actions deserve accessible controls, and secondary actions belong in contextual menus. Reveal exceptional guidance when the user's action creates a meaningful decision.
+- In responsive layouts, preserve recognizable icons and usable touch targets. Fit controls against the space actually available, showing more in priority order as space opens up. Verify intermediate widths for both wrapping and wasted room.
 - A control's position, direction, and grouping should explain what it affects. Place relationship actions toward the affected participant or shared relation. Use proximity to communicate ownership and cause. Choose placement from the operation's meaning before fitting it into available space.
 - Attached controls should visibly belong to their object. Their silhouette, seams, border continuity, and subtle theme tint should express that attachment. Keep them compact and outside layout flow. Use established interaction shapes when they convey the intended relationship.
 - Prefer recognizable small symbols, precise tooltips, and clear selected states. Show the current value where the user chooses a replacement. Use one explanation per target. Edit visual elements through those elements, reusing the same choices across direct and menu entry points.

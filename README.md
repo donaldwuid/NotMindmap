@@ -48,7 +48,7 @@ You can also copy `main.js`, `manifest.json`, and `styles.css` from the GitHub r
 
 Open a Markdown note (or copy [the demo note](Demo.md) into your vault), then choose **Mindmap Mode (by NotMindmap)** from the note menu or **NotMindmap: Mindmap Mode** from the command palette. Use the **Back to Markdown** button in the toolbar to switch back.
 
-Use the toolbar to add a child or sibling, including while editing a node. New nodes follow the surrounding headings, paragraphs, or lists. Use the node menu to change a text node’s Markdown format. Adding a child to prose converts the parent to a list, with a temporary restore icon at the child’s lower-left edge that places the child below as another paragraph. On mobile, double-tap node text to edit or press and hold for more actions. Tap away to save an edit. Use the chevron next to **Expand all** to show a fixed number of levels.
+Use the toolbar to add a child or sibling, including while editing a node. New nodes follow the surrounding headings, paragraphs, or lists. Use the node menu to change a text node’s Markdown format. Adding a child to prose converts the parent to a list, with a temporary restore icon at the child’s lower-left edge that places the child below as another paragraph. On mobile, double-tap node text to edit or press and hold for more actions. Tap away to save an edit. Use the chevron next to **Expand all** to show a fixed number of levels. On mobile, the toolbar uses one row and fits as many control groups as space allows, with folding and search first. Find the remaining controls under **More**.
 
 See [development and testing](tests/README.md) to build NotMindmap from a checkout and run its regression tests.
 
