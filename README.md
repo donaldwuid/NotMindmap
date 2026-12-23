@@ -4,19 +4,19 @@
 
 <a href="https://ko-fi.com/donaldwuid"><img src="assets/ko-fi.png" alt="Buy me a coffee on Ko-fi" height="36"></a>
 
-Edit your Obsidian notes as mind maps on desktop and mobile. Your Markdown defines the node hierarchy through headings, lists, and content blocks, and the map renders that structure. Switch between views as you work, with every edit saved to the same Markdown file.
+Your Markdown note is the mind map. Edit it on desktop and mobile with tables, summaries, cross-links, and more.
 
 ![One Markdown file and its mind map view, connected by the Mindmap Mode command](assets/demo.png)
 
 ## Usage
 
-Open a Markdown note and choose **Mindmap Mode (by NotMindmap)** from the note menu. To return, tap or click **← Markdown** (**← M↓** on mobile).
-
-Along with smooth everyday mind map editing, here’s what stands out.
+Open a Markdown note and choose **Mindmap Mode (by NotMindmap)** from the note menu. Use the toolbar’s back arrow to return to Markdown or **?** to open the cheat sheet.
 
 ## Standout features
 
-- **Desktop and mobile.** Use keyboard shortcuts and drag-and-drop on desktop, or touch gestures and long-press menus on mobile. Move selected branches together to reorganize related ideas in one edit. Open the **Cheat sheet** from the toolbar’s question mark or the canvas menu for shortcuts and gestures.
+Along with smooth everyday mind map editing, here’s what stands out.
+
+- **Desktop and mobile.** Use keyboard shortcuts and drag-and-drop on desktop, or touch gestures and long-press menus on mobile. Move selected branches together to reorganize related ideas in one edit.
 - **Editable tables.** Compare values while keeping the header and first column in view. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown. Tables grow to fit modest overflow in either direction. On mobile, table cards fit within the map viewport width. Tables with substantial overflow can expand in place and return to their original size.
 
   ![Editable tables demo](assets/features/tables.gif)
