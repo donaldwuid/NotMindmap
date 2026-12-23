@@ -144,6 +144,7 @@
 .nmm-toolbar-icon { display: inline-flex; }
 .nmm-touch-hint:empty { display: none; }
 .nmm-touch .nmm-toolbar { flex-wrap: nowrap; padding: 3px 4px; gap: 2px; }
+.nmm-touch .nmm-toolbar:has(> .nmm-more-tools:not([hidden])) { justify-content: space-between; }
 .nmm-touch .nmm-toolbar :is(.nmm-extra-open, .nmm-extra-open > .nmm-secondary-tools) { z-index: 1; }
 .nmm-touch .nmm-toolbar .nmm-status {
   position: absolute;
@@ -156,7 +157,7 @@
 .nmm-touch .nmm-toolbar .nmm-markdown-button { padding-inline: 4px; }
 .nmm-touch .nmm-toolbar > button,
 .nmm-touch .nmm-toolbar .nmm-tool-group { flex: none; }
-.nmm-touch .nmm-tool-group { padding-inline-start: 2px; gap: 0; }
+.nmm-touch .nmm-tool-group { padding-inline-start: 2px; gap: 2px; }
 .nmm-touch .nmm-toolbar button { min-width: 30px; height: 36px; }
 .nmm-touch .nmm-toolbar .nmm-icon-button {
   box-sizing: border-box;
@@ -166,8 +167,8 @@
 .nmm-touch .nmm-toolbar .nmm-toolbar-glyph {
   display: block;
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   pointer-events: none;
   background-image: none;
   mask-image: none;

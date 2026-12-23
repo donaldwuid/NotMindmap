@@ -1394,7 +1394,7 @@
         for (const label of ["Undo", "Redo", "Find nodes"]) {
           const icons = button(label).querySelectorAll("svg");
           check(icons.length === 1 && icons[0].getAttribute("class") === "nmm-toolbar-glyph" &&
-            getComputedStyle(icons[0]).width === "22px", label + " should use a single 22px toolbar glyph");
+            getComputedStyle(icons[0]).width === "20px", label + " should use a single 20px toolbar glyph");
         }
         const canvasTop = view.canvas.getBoundingClientRect().top;
         more.click();
@@ -1410,6 +1410,14 @@
         await until(() => inRow(searchButton), "Search should use the available space at 390px");
         check([...controls, foldButton, levelButton, searchButton, more].every(inRow),
           "Inline controls or More spilled outside the toolbar at 390px");
+        const undo = button("Undo").getBoundingClientRect();
+        const redo = button("Redo").getBoundingClientRect();
+        const overflow = more.getBoundingClientRect();
+        const toolbar = view.toolbar.getBoundingClientRect();
+        check(undo.width === 30 && undo.height === 36 && Math.abs(redo.left - undo.right - 2) < 1,
+          "History controls should have a 2px gap and keep their touch targets");
+        check(Math.abs(toolbar.right - overflow.right - 4) < 1,
+          "The toolbar did not distribute the spare width before More");
         view.contentEl.style.width = "720px";
         await until(() => more.hidden && inRow(button("Select multiple nodes")),
           "More did not disappear once all groups fit");
