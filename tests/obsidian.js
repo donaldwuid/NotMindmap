@@ -508,13 +508,12 @@
         "Exiting Focus Selection did not restore the toolbar or changed the note");
     },
 
-    async "Read one node at a time, jump across folds, and restore the original view"() {
+    async "Read one node at a time, jump across folds, and keep the current view on exit"() {
       const source = "# Root ^root\n\n- Branch ^branch\n  - Child ^child\n    - Detail ^detail\n  - Peer ^peer\n- Other ^other\n";
       const { view, read } = await open("node focus", source);
       const click = label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]').click();
       view.toggleFold(view.doc.resolve("branch"));
       title(view, "branch").click();
-      const saved = view.captureView();
       const background = getComputedStyle(view.canvas).backgroundImage;
       const branchCard = card(view, "branch");
       const fill = getComputedStyle(branchCard).backgroundImage;
@@ -647,11 +646,44 @@
       check(view.nodeFocus.node.id === "detail", "Search did not move within focus");
       click("Step Back");
       check(view.nodeFocus.node.id === "root", "History did not restore the node visited before search");
+      click("Step Forward");
+      check(view.nodeFocus.node.id === "detail", "Forward did not revisit the detail");
+      await until(() => !view.cameraPan, "The camera did not settle on the detail");
+      const saved = view.captureView();
+      const detail = card(view, "detail");
+      const position = detail.getBoundingClientRect();
       click("Exit Focus");
       await until(() => layer.hidden, "Exit left the lighting active");
-      check(view.focusNavigation.hidden && !card(view, "other").inert && !card(view, "child") &&
-        view.selected.has(view.doc.resolve("branch")) && view.pan.x === saved.pan.x && view.pan.y === saved.pan.y &&
-        view.zoom === saved.zoom && await read() === source, "Exit did not restore the original map or changed Markdown");
+      const after = detail.getBoundingClientRect();
+      check(view.focusNavigation.hidden && !card(view, "other").inert && !detail.inert &&
+        detail === card(view, "detail") && !view.collapseAllButton.disabled &&
+        view.pan.x === saved.pan.x && view.pan.y === saved.pan.y && view.zoom === saved.zoom &&
+        Math.abs(after.x - position.x) < 1 && Math.abs(after.y - position.y) < 1 &&
+        await read() === source, "Exit moved the camera, folded the current path, or changed Markdown");
+    },
+
+    async "Follow a Markdown link from a lit node in Focus Reading"() {
+      const { view } = await open("focus links", "# Root ^root\n\n- [[Target|Reference]] and [Website](https://example.com/) ^child\n");
+      await view.enterNodeFocus(view.doc.resolve("child"));
+      const internal = await until(() => title(view, "child").querySelector("a.internal-link"), "Internal link did not render");
+      const external = title(view, "child").querySelector("a.external-link");
+      const owner = view.canvas.ownerDocument.defaultView;
+      const openWindow = owner.open;
+      const openReference = view.openReference;
+      const opened = [];
+      try {
+        owner.open = url => { opened.push(url); };
+        view.openReference = async target => { opened.push(target); };
+        check(key(internal, "Enter"), "Focus Reading intercepted keyboard activation of a link");
+        internal.click();
+        external.click();
+        check(opened.join(" ") === "Target https://example.com/" && view.nodeFocus.node.id === "child",
+          "Links did not use their normal handlers during Focus Reading");
+      } finally {
+        owner.open = openWindow;
+        view.openReference = openReference;
+        view.exitFocus();
+      }
     },
 
     async "Reveal an off-screen card on entering focus and after navigation"() {
@@ -1271,8 +1303,11 @@
       const entry = await menuItem("Mindmap Mode (by NotMindmap)");
       const items = [...entry.closest(".menu").querySelectorAll(".menu-item, .menu-separator")].map(el => el.textContent.trim());
       const index = items.indexOf(entry.textContent.trim());
-      check(items[index - 1] === "" && items[index - 2] === "Source mode" && items[index - 3] === "Reading view" &&
-        items[index + 1] === "", "The mind map command is not in its own group below the native view modes: " + items.slice(0, 10).join(" | "));
+      const reading = items.findIndex(label => label === "Read" || label === "Reading view");
+      const source = items.findIndex(label => label === "Source" || label === "Source mode");
+      check(reading >= 0 && source > reading && source < index - 1 &&
+        items.slice(reading, index - 1).every(Boolean) && items[index - 1] === "" && items[index + 1] === "",
+        "The mind map command is not in its own group below the native view modes: " + items.slice(0, 10).join(" | "));
       entry.click();
       await until(() => tab.view.getViewType() === "notmindmap" && tab.view.doc, "The view mode command did not open the map");
       tab.view.toolbar.querySelector(".nmm-markdown-button").click();
@@ -1356,12 +1391,19 @@
         const levelButton = button("Expand to level…");
         const searchButton = button("Find nodes");
         const width = view.contentEl.style.width;
-        view.contentEl.style.width = "390px";
-        check(foldButton.getBoundingClientRect().width === 36 && !searchButton.getBoundingClientRect().width &&
+        view.contentEl.style.width = "340px";
+        const row = view.toolbar.getBoundingClientRect();
+        const primary = [button("Back to Markdown"), ...controls, foldButton, levelButton, button("Expand all")];
+        check(primary.every(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= row.left && rect.right <= row.right &&
+            Math.abs(rect.top - more.getBoundingClientRect().top) < 1;
+        }), "Primary controls or folding overflowed the toolbar at 340px");
+        check(foldButton.getBoundingClientRect().width === 28 && !searchButton.getBoundingClientRect().width &&
           levelButton.getBoundingClientRect().width === 28 &&
           Math.abs(levelButton.getBoundingClientRect().top - more.getBoundingClientRect().top) < 1 &&
           Math.abs(foldButton.getBoundingClientRect().top - more.getBoundingClientRect().top) < 1,
-          "At 390px the folding group did not fit on the primary row");
+          "At 340px the folding group did not fit on the primary row");
         more.click();
         check(searchButton.getBoundingClientRect().top > more.getBoundingClientRect().bottom,
           "Search did not open below the main toolbar");

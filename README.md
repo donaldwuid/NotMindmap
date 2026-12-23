@@ -34,7 +34,7 @@ Along with smooth everyday mind map editing, here’s what stands out.
 - **Focus Selection.** Highlight one or more nodes and trace their paths to the root while the full map stays visible and editable. Compare ideas across branches with their surrounding context in view.
 
   ![Select two nodes and highlight their paths across branches](assets/features/focus-selection.gif)
-- **Focus Reading.** Follow the document one node at a time with a moving spotlight. Use the arrows or WASD to navigate between nodes and continue across branches. Expand the current table in place while reading. Click a lit ancestor to return to it, step through your visits, or listen with a compatible offline system voice. Use **Focus Branch** to view a single subtree.
+- **Focus Reading.** Follow the document one node at a time with a moving spotlight. Use the arrows or WASD to navigate between nodes and continue across branches. Open links and expand the current table while reading. When you exit, the map stays where you left it. Click a lit ancestor to return to it, step through your visits, or listen with a compatible offline system voice. Use **Focus Branch** to view a single subtree.
 
   ![Follow the spotlight through the document and return to a lit ancestor](assets/features/focus.gif)
 
