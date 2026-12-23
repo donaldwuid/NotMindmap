@@ -771,6 +771,27 @@
       view.exitFocus();
     },
 
+    async "Keep Focus Reading visits and folded branches across an external edit"() {
+      const source = "# Root ^root\n\n- First ^first\n  - Detail ^detail\n- Other ^other\n  - Hidden ^hidden\n";
+      const { view, file, read } = await open("focus document reload", source);
+      await view.setFoldDepth(2);
+      await view.enterNodeFocus(view.doc.resolve("first"));
+      key(title(view, "first"), " ");
+      check(view.nodeFocus.node.id === "detail" && !card(view, "hidden"), "The fixture did not open only the reading branch");
+      const updated = source.replace("Detail ^detail", "Updated detail ^detail");
+      await vault.modify(file, updated);
+      await until(() => view.doc.source === updated, "Focus Reading did not reload the external edit");
+      check(view.nodeFocus.node === view.doc.resolve("detail") && !card(view, "hidden"),
+        "Reload lost the current focus or opened an unrelated folded branch");
+      view.stepBack.click();
+      check(view.nodeFocus.node === view.doc.resolve("first"), "Reload lost the previous visit");
+      view.stepForward.click();
+      check(view.nodeFocus.node === view.doc.resolve("detail"), "Reload lost the next visit");
+      view.exitFocus();
+      check(card(view, "detail") && !card(view, "hidden") && await read() === updated,
+        "Exiting after reload changed the visible branch or rewrote the note");
+    },
+
     async "Read only the active focus node through an offline voice"() {
       const source = "# Root **text** ^root\n\n- Next [label](https://example.com) ^next\n";
       const { view, read } = await open("local focus speech", source);

@@ -599,13 +599,7 @@ class MindMapView extends FileView {
       if (node) this.handleNodeKey(event, title, node);
     }, true);
     this.observer = new ResizeObserver(entries => {
-      if (this.initialRootPending) this.placeInitialRoot();
-      if (this.nodeFocus && entries.some(entry => entry.target === this.canvas)) {
-        this.showNodeInViewport(this.nodeFocus.node, false);
-      } else if (this.doc && !this.cameraPan && !this.touchPoints.size && !this.cancelCanvasGesture && !this.moving) {
-        this.applyCamera();
-        this.recoverMapInViewport();
-      }
+      this.updateViewportAfterResize(entries.some(entry => entry.target === this.canvas));
       this.requestDraw();
     });
     this.observer.observe(this.tree);
@@ -2182,6 +2176,16 @@ class MindMapView extends FileView {
     };
   }
 
+  updateViewportAfterResize(canvasResized) {
+    if (this.initialRootPending) this.placeInitialRoot();
+    if (this.nodeFocus && canvasResized) {
+      this.showNodeInViewport(this.nodeFocus.node, false);
+    } else if (this.doc && !this.cameraPan && !this.touchPoints.size && !this.cancelCanvasGesture && !this.moving) {
+      this.applyCamera();
+      this.recoverMapInViewport();
+    }
+  }
+
   recoverMapInViewport(preferred, animate = true) {
     const frame = this.viewportFrame(this.canvas.getBoundingClientRect());
     if (frame.left >= frame.right || frame.top >= frame.bottom) return;
@@ -2365,53 +2369,24 @@ class MindMapView extends FileView {
     return button;
   }
 
-  render(doc, { preservePosition = true, anchor: preferred, recover = true } = {}) {
-    this.stopCameraPan();
-    this.cancelBoundaryResize?.();
-    this.cancelDrag?.();
-    this.cancelCanvasGesture?.();
-    this.clearTouch();
-    this.clearDrop();
-    const oldDoc = this.doc;
-    if (oldDoc && oldDoc !== doc) {
-      this.cancelSummaryResize?.();
-      this.closeRelationEditors();
-      if (this.boundaryDraft) this.cancelBoundaryEdit(false);
-      if (this.activeBoundary != null) {
-        const previous = JSON.stringify(oldDoc.boundaries[this.activeBoundary]);
-        const same = doc.boundaries.findIndex(boundary => JSON.stringify(boundary) === previous);
-        this.activeBoundary = same < 0 ? null : same;
-      }
-    }
+  matchRenderedNode(previous, doc, node) {
+    if (doc === previous) return node;
+    if (node.id) return doc.resolve(node.id);
+    const original = previous.lines[node.line];
+    const candidates = doc.nodes.filter(candidate => doc.lines[candidate.line] === original);
+    return candidates.length === 1 ? candidates[0] : candidates.find(candidate => candidate.line === node.line);
+  }
+
+  captureRenderViewport(preferred, preservePosition, follow) {
     const active = this.tree.ownerDocument.activeElement;
     const focused = [...this.cards].find(([, card]) => card.contains(active))?.[0];
-    let anchor = preferred || this.nodeFocus?.node || focused || [...this.selected][0] || this.branchFocus || oldDoc?.roots[0];
+    let anchor = preferred || this.nodeFocus?.node || focused || [...this.selected][0] || this.branchFocus || this.doc?.roots[0];
     const summaryAnchor = this.groups.find(group => group.target === anchor);
     if (summaryAnchor && !this.nodeFocus) {
       anchor = (summaryAnchor.members || summaryAnchor.source?.children || []).find(node => this.cards.has(node)) ||
-        summaryAnchor.source || oldDoc?.roots.find(node => !this.summaryTargets.has(node));
+        summaryAnchor.source || this.doc?.roots.find(node => !this.summaryTargets.has(node));
     }
     let position = preservePosition && this.cards.get(anchor)?.getBoundingClientRect();
-    this.cameraAnchor = null;
-    const follow = node => {
-      if (doc === oldDoc) return node;
-      if (node.id) return doc.resolve(node.id);
-      const original = oldDoc.lines[node.line];
-      const candidates = doc.nodes.filter(candidate => doc.lines[candidate.line] === original);
-      return candidates.length === 1 ? candidates[0] : candidates.find(candidate => candidate.line === node.line);
-    };
-    if (oldDoc && oldDoc !== doc) {
-      this.expandedTables = new Map([...this.expandedTables].flatMap(([node, tables]) => {
-        const next = follow(node);
-        return next ? [[next, tables]] : [];
-      }));
-    }
-    if (this.formatChoice && oldDoc !== doc) {
-      const state = this.formatChoice;
-      const next = follow(state.node) || (this.nodeEditor?.node === state.node || this.changingFormat ?
-        doc.nodes.find(item => item.line === state.node.line) : undefined);
-      this.formatChoice = next ? { ...state, node: next } : null;
-    }
     if (position && anchor && !follow(anchor)) {
       let survivor = anchor.parent;
       while (survivor && !follow(survivor)) survivor = survivor.parent;
@@ -2419,48 +2394,105 @@ class MindMapView extends FileView {
       anchor = survivor;
       position = survivor && this.cards.get(survivor)?.getBoundingClientRect();
     }
+    return { anchor, position, focused };
+  }
+
+  prepareRelationEditorsForRender(doc) {
+    if (!this.doc || this.doc === doc) return;
+    this.cancelSummaryResize?.();
+    this.closeRelationEditors();
+    if (this.boundaryDraft) this.cancelBoundaryEdit(false);
+    if (this.activeBoundary != null) {
+      const previous = JSON.stringify(this.doc.boundaries[this.activeBoundary]);
+      const same = doc.boundaries.findIndex(boundary => JSON.stringify(boundary) === previous);
+      this.activeBoundary = same < 0 ? null : same;
+    }
+  }
+
+  rebindRenderedState(doc, follow) {
+    const documentChanged = this.doc && this.doc !== doc;
+    if (documentChanged) {
+      this.expandedTables = new Map([...this.expandedTables].flatMap(([node, tables]) => {
+        const next = follow(node);
+        return next ? [[next, tables]] : [];
+      }));
+    }
+    if (this.formatChoice && documentChanged) {
+      const state = this.formatChoice;
+      const next = follow(state.node) || (this.nodeEditor?.node === state.node || this.changingFormat ?
+        doc.nodes.find(item => item.line === state.node.line) : undefined);
+      this.formatChoice = next ? { ...state, node: next } : null;
+    }
     this.selected = new Set([...this.selected].map(follow).filter(Boolean));
     if (this.branchFocus) this.branchFocus = follow(this.branchFocus);
-    if (this.nodeFocus && oldDoc !== doc) {
-      const state = this.nodeFocus;
-      const unfolded = state.unfolded;
-      state.node = follow(state.node);
-      const history = [];
-      let historyIndex;
-      for (const [index, prior] of state.history.entries()) {
-        const next = index === state.index ? state.node : follow(prior);
-        if (next && history.at(-1) !== next) history.push(next);
-        if (index === state.index) historyIndex = history.length - 1;
-      }
-      state.history = history;
-      state.index = historyIndex;
-      const remap = key => {
-        const prior = this.resolveNode(key);
-        const next = prior && follow(prior);
-        return next && (next.id ?? next.line);
-      };
-      state.unfolded = new Set([...unfolded].map(remap).filter(key => key !== undefined));
-      state.returnView.collapsed = state.returnView.collapsed.map(remap).filter(key => key !== undefined);
-      state.returnView.selected = state.returnView.selected.map(remap).filter(key => key !== undefined);
-      state.returnView.source = doc.source;
-      if (!state.node) {
-        this.nodeFocus = null;
-        this.stopFocusSpeech();
-        this.setFocusCard(null);
-        this.focusLight.clear();
-        for (const key of unfolded) this.collapsed.add(key);
-        this.pan = { ...state.returnView.pan };
-        this.zoom = state.returnView.zoom;
-        this.zoomButton.setText(Math.round(this.zoom * 100) + "%");
-      }
+    if (!documentChanged) return;
+
+    const remap = key => {
+      const node = this.resolveNode(key);
+      const next = node && follow(node);
+      return next && (next.id ?? next.line);
+    };
+    if (this.nodeFocus) this.rebindReadingState(doc, follow, remap);
+    this.collapsed = new Set([...this.collapsed].map(remap).filter(key => key !== undefined));
+  }
+
+  rebindReadingState(doc, follow, remap) {
+    const state = this.nodeFocus;
+    const unfolded = state.unfolded;
+    state.node = follow(state.node);
+    const history = [];
+    let historyIndex;
+    for (const [index, prior] of state.history.entries()) {
+      const next = index === state.index ? state.node : follow(prior);
+      if (next && history.at(-1) !== next) history.push(next);
+      if (index === state.index) historyIndex = history.length - 1;
     }
-    if (oldDoc && oldDoc !== doc) {
-      this.collapsed = new Set([...this.collapsed].map(key => {
-        const previous = typeof key === "string" ? oldDoc.resolve(key) : oldDoc.nodes.find(node => node.line === key);
-        const next = previous && follow(previous);
-        return next && (next.id ?? next.line);
-      }).filter(key => key !== undefined));
+    state.history = history;
+    state.index = historyIndex;
+    state.unfolded = new Set([...unfolded].map(remap).filter(key => key !== undefined));
+    state.returnView.collapsed = state.returnView.collapsed.map(remap).filter(key => key !== undefined);
+    state.returnView.selected = state.returnView.selected.map(remap).filter(key => key !== undefined);
+    state.returnView.source = doc.source;
+    if (!state.node) {
+      this.nodeFocus = null;
+      this.stopFocusSpeech();
+      this.setFocusCard(null);
+      this.focusLight.clear();
+      for (const key of unfolded) this.collapsed.add(key);
+      this.pan = { ...state.returnView.pan };
+      this.zoom = state.returnView.zoom;
+      this.zoomButton.setText(Math.round(this.zoom * 100) + "%");
     }
+  }
+
+  restoreRenderViewport({ anchor, position }, follow, recover) {
+    const nextAnchor = anchor && follow(anchor);
+    if (position) this.keepPosition(nextAnchor, position);
+    this.draw();
+    if (recover) {
+      let ancestor = anchor;
+      let target = nextAnchor;
+      while (!this.cards.has(target) && ancestor?.parent) {
+        ancestor = ancestor.parent;
+        target = follow(ancestor);
+      }
+      this.recoverMapInViewport(target ?? nextAnchor);
+    }
+  }
+
+  render(doc, { preservePosition = true, anchor: preferred, recover = true } = {}) {
+    this.stopCameraPan();
+    this.cancelBoundaryResize?.();
+    this.cancelDrag?.();
+    this.cancelCanvasGesture?.();
+    this.clearTouch();
+    this.clearDrop();
+    this.prepareRelationEditorsForRender(doc);
+    const previous = this.doc;
+    const follow = node => this.matchRenderedNode(previous, doc, node);
+    const viewport = this.captureRenderViewport(preferred, preservePosition, follow);
+    this.cameraAnchor = null;
+    this.rebindRenderedState(doc, follow);
     this.clearRenderers();
     this.renderers = this.addChild(new Component());
     this.doc = doc;
@@ -2523,19 +2555,11 @@ class MindMapView extends FileView {
       this.setFocusCard(activeCard);
       this.focusLight.setCard(activeCard);
     }
-    const nextAnchor = anchor && follow(anchor);
-    if (position) this.keepPosition(nextAnchor, position);
-    this.draw();
-    if (recover) {
-      let ancestor = anchor;
-      let target = nextAnchor;
-      while (!this.cards.has(target) && ancestor?.parent) {
-        ancestor = ancestor.parent;
-        target = follow(ancestor);
-      }
-      this.recoverMapInViewport(target ?? nextAnchor);
+    this.restoreRenderViewport(viewport, follow, recover);
+    if (viewport.focused) {
+      const focused = this.nodeFocus?.node || follow(viewport.focused);
+      this.cards.get(focused)?.querySelector(".nmm-title")?.focus({ preventScroll: true });
     }
-    if (focused) this.cards.get(this.nodeFocus?.node || follow(focused))?.querySelector(".nmm-title")?.focus({ preventScroll: true });
   }
 
   renderBranch(parent, node) {
