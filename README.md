@@ -10,7 +10,7 @@ Your Markdown note is the mind map. Edit it on desktop and mobile with tables, s
 
 ## Usage
 
-Open a Markdown note and choose **Mindmap Mode (by NotMindmap)** from the note menu. Use the toolbar’s back arrow to return to Markdown or **?** to open the cheat sheet.
+Open a Markdown note and choose **Mindmap Mode (by NotMindmap)** from the note menu. Use **← Markdown** to switch back and **?** to open the cheat sheet.
 
 ## Standout features
 
