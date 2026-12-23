@@ -1,6 +1,18 @@
 "use strict";
 
 const { FileView, Notice, Plugin, MarkdownRenderer, Component, Modal, SuggestModal, Menu, Platform, parseLinktext, parseYaml, resolveSubpath, addIcon, setIcon } = require("obsidian");
+
+function openExternalMarkdownLink(event) {
+  if (event.defaultPrevented || event.button !== 0) return;
+  const link = event.target.closest("a.external-link[href]");
+  if (!link) return;
+  const href = link.getAttribute("href");
+  if (!/^(https?:|mailto:|tel:)/i.test(href)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  // Obsidian routes window.open from its WebView to the system link handler.
+  link.ownerDocument.defaultView.open(href);
+}
 const { MARKERS, Document, ARROWS, SUMMARIES, cellText, commonAncestor, boundaryComponents, selectionRoots } = require("./markdown");
 
 const easySpeech = require("./vendor/easy-speech.cjs");
@@ -140,6 +152,7 @@ class MindMapView extends FileView {
     this.collapsed = new Set();
     this.selected = new Set();
     this.tableSorts = new Map();
+    this.expandedTables = new Map();
     this.cards = new Map();
     this.arrowMode = "bottom";
     this.arrowPaths = new Map();
@@ -584,6 +597,7 @@ class MindMapView extends FileView {
     this.collapsed.clear();
     this.selected.clear();
     this.tableSorts.clear();
+    this.expandedTables.clear();
     this.pan = { x: 0, y: 0 };
     await this.reload(file);
     if (this.touchUI && this.file === file) this.placeInitialRoot();
@@ -2009,7 +2023,7 @@ class MindMapView extends FileView {
     for (const card of this.cards.values()) {
       const ancestor = this.focusAncestorCards.has(card);
       card.inert = Boolean(active && card !== active && !ancestor);
-      for (const control of card.querySelectorAll(".nmm-node-actions, .nmm-table-grip, .nmm-image-handle, .nmm-sort, .nmm-table-tools")) {
+      for (const control of card.querySelectorAll(".nmm-node-actions, .nmm-table-grip, .nmm-image-handle, .nmm-sort, .nmm-table-tools, .nmm-table-size")) {
         control.inert = Boolean(active);
       }
     }
@@ -2331,6 +2345,12 @@ class MindMapView extends FileView {
       const candidates = doc.nodes.filter(candidate => doc.lines[candidate.line] === original);
       return candidates.length === 1 ? candidates[0] : candidates.find(candidate => candidate.line === node.line);
     };
+    if (oldDoc && oldDoc !== doc) {
+      this.expandedTables = new Map([...this.expandedTables].flatMap(([node, tables]) => {
+        const next = follow(node);
+        return next ? [[next, tables]] : [];
+      }));
+    }
     if (this.formatChoice && oldDoc !== doc) {
       const state = this.formatChoice;
       const next = follow(state.node) || (this.nodeEditor?.node === state.node || this.changingFormat ?
@@ -2902,6 +2922,8 @@ class MindMapView extends FileView {
         event.preventDefault();
         const target = link.dataset.href || link.getAttribute("href");
         void this.openReference(target, event.ctrlKey || event.metaKey).catch(error => this.showError(error));
+      } else {
+        openExternalMarkdownLink(event);
       }
     });
     return done;
@@ -4021,6 +4043,7 @@ class MindMapView extends FileView {
     const controls = wrapper.createDiv("nmm-table-tools");
     const sortKey = JSON.stringify([node.id ?? node.line, node.tables.indexOf(table), table.rows[0]]);
     const sort = () => this.tableSorts.get(sortKey);
+    if (table.rules.length >= 5) card.classList.add("nmm-wide-table-card");
     const sourceOrder = table.rows.slice(1).map((_, index) => index + 1);
     let order = sourceOrder;
     let editing = false;
@@ -4317,6 +4340,45 @@ class MindMapView extends FileView {
       });
     }, "Delete selected column");
     this.button(controls, "⋯", showTableMenu, "Table menu");
+    const index = node.tables.indexOf(table);
+    let expanded = this.expandedTables.get(node)?.has(index) ?? false;
+    const toggleSize = this.toolbarIcon(wrapper, "maximize-2", "Expand table", () => {
+      const position = card.getBoundingClientRect();
+      expanded = !expanded;
+      const tables = this.expandedTables.get(node) || new Set();
+      if (expanded) tables.add(index);
+      else tables.delete(index);
+      if (tables.size) this.expandedTables.set(node, tables);
+      else this.expandedTables.delete(node);
+      updateSize();
+      this.keepPosition(node, position);
+      if (expanded) this.showNodeInViewport(node, false);
+      if (toggleSize.hidden && toggleSize.ownerDocument.activeElement === toggleSize) {
+        card.querySelector(".nmm-title").focus({ preventScroll: true });
+      }
+      this.requestDraw();
+    });
+    toggleSize.classList.add("nmm-table-size");
+    wrapper.prepend(toggleSize);
+    const updateOverflow = () => {
+      toggleSize.hidden = !expanded &&
+        scroll.scrollWidth - scroll.clientWidth < Math.max(96, scroll.clientWidth * .25) &&
+        scroll.scrollHeight - scroll.clientHeight < Math.max(96, scroll.clientHeight * .25);
+    };
+    const updateSize = () => {
+      wrapper.classList.toggle("nmm-table-expanded", expanded);
+      const label = expanded ? "Restore table size" : "Expand table";
+      toggleSize.setAttribute("aria-pressed", String(expanded));
+      toggleSize.setAttribute("aria-label", label);
+      toggleSize.title = label;
+      setIcon(toggleSize, expanded ? "minimize-2" : "maximize-2");
+      updateOverflow();
+    };
+    updateSize();
+    const resize = new ResizeObserver(updateOverflow);
+    resize.observe(scroll);
+    resize.observe(grid);
+    this.renderers.register(() => resize.disconnect());
     updateSort();
   }
 
@@ -5214,7 +5276,7 @@ class ReferencePreview extends Component {
     }
     content.addEventListener("click", event => {
       const link = event.target.closest("a.internal-link");
-      if (!link) return;
+      if (!link) return openExternalMarkdownLink(event);
       event.preventDefault();
       void this.app.workspace.openLinkText(link.dataset.href || link.getAttribute("href"), file.path, true);
     });

@@ -2172,6 +2172,30 @@
         "Mobile overview affected desktop rendering or Markdown");
     },
 
+    async "Open external Markdown links from nodes and table cells"() {
+      const url = "https://example.com/mindmap";
+      const { view } = await open("external links", "# Root\n\n- [Web page](" + url + ") ^web\n\n" +
+        "| Link |\n| --- |\n| [Table link](" + url + "#table) |\n");
+      const links = await until(() => {
+        const items = [...view.canvas.querySelectorAll("a.external-link")];
+        return items.length === 2 && items;
+      }, "External links did not render");
+      const owner = view.canvas.ownerDocument.defaultView;
+      const openWindow = owner.open;
+      const opened = [];
+      try {
+        owner.open = href => { opened.push(href); };
+        for (const link of links) {
+          const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+          link.dispatchEvent(click);
+          check(click.defaultPrevented, "The external link was not handled by the map");
+        }
+        check(opened.join(" ") === url + " " + url + "#table", "The URLs were not passed to Obsidian's window opener");
+      } finally {
+        owner.open = openWindow;
+      }
+    },
+
     async "Scroll a large table while keeping its first row and column frozen"() {
       const columns = Array.from({ length: 12 }, (_, i) => "Column " + (i + 1));
       const row = cells => "| " + cells.join(" | ") + " |";
@@ -2199,6 +2223,22 @@
       const wheel = new WheelEvent("wheel", { deltaY: 25, bubbles: true, cancelable: true });
       first.dispatchEvent(wheel);
       check(!wheel.defaultPrevented && await read() === source, "The canvas intercepted table scrolling or scrolling changed Markdown");
+      const toggle = await until(() => {
+        const button = scroll.parentElement.querySelector(".nmm-table-size");
+        return !button.hidden && button;
+      }, "A table with substantial overflow did not offer expansion");
+      const tableCard = scroll.closest(".nmm-card");
+      const compact = tableCard.offsetWidth;
+      check(parseFloat(getComputedStyle(tableCard).maxWidth) > 550 || view.contentEl.clientWidth <= 650,
+        "A many-column table uses the ordinary card width");
+      toggle.click();
+      check(tableCard.offsetWidth >= compact && parseFloat(getComputedStyle(scroll).maxHeight) > windowHeight * .7 &&
+        toggle.getAttribute("aria-pressed") === "true", "Expanding did not give the table more space in its card");
+      check(scroll.querySelector("thead th") === corner && getComputedStyle(corner).position === "sticky",
+        "Expansion replaced or unfroze the table");
+      toggle.click();
+      check(tableCard.offsetWidth === compact && toggle.getAttribute("aria-pressed") === "false" &&
+        await read() === source, "Restoring the table did not return to the original view or changed Markdown");
     },
 
     async "Sort and drag table rows and columns with byte-exact undo"() {
