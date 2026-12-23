@@ -296,6 +296,8 @@ class MindMapView extends FileView {
     this.button(zoom, "−", () => this.setZoom(this.zoom / 1.15), "Zoom out");
     this.zoomButton = this.button(zoom, "100%", () => this.setZoom(1), "Reset zoom");
     this.button(zoom, "+", () => this.setZoom(this.zoom * 1.15), "Zoom in");
+    const help = this.toolbarIcon(this.toolbar, "circle-help", "Cheat sheet", () => this.showCheatSheet());
+    help.setAttribute("aria-haspopup", "dialog");
     if (this.touchUI) {
       const selection = secondary.createDiv("nmm-tool-group");
       this.selectModeButton = this.toolbarIcon(selection, "square-dashed", "Select multiple nodes", () => this.toggleTouchSelection());
@@ -308,7 +310,7 @@ class MindMapView extends FileView {
         const style = this.toolbar.ownerDocument.defaultView.getComputedStyle(this.toolbar);
         const gap = parseFloat(style.columnGap);
         const available = width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        const required = [markdown, editing, nodes].reduce((sum, el) => sum + el.getBoundingClientRect().width, 2 * gap);
+        const required = [markdown, editing, nodes, help].reduce((sum, el) => sum + el.getBoundingClientRect().width, 3 * gap);
         const groupWidths = groups.map(el => el.getBoundingClientRect().width + gap);
         const allFit = required + groupWidths.reduce((sum, w) => sum + w, 0) <= available;
         extraToggle.hidden = allFit;
@@ -327,7 +329,7 @@ class MindMapView extends FileView {
         }
       };
       const toolbarObserver = new ResizeObserver(fitToolbar);
-      for (const el of [this.toolbar, markdown, editing, nodes, ...groups]) toolbarObserver.observe(el);
+      for (const el of [this.toolbar, markdown, editing, nodes, help, ...groups]) toolbarObserver.observe(el);
       this.register(() => toolbarObserver.disconnect());
       fitToolbar();
     }
@@ -1182,14 +1184,59 @@ class MindMapView extends FileView {
 
   canvasMenu(event, touch = false) {
     const menu = new Menu();
-    if (this.nodeFocus) {
-      this.addFocusItems(menu);
-      this.showMapMenu(menu, event, touch);
-      return;
+    if (this.nodeFocus) this.addFocusItems(menu);
+    else {
+      if (this.addSelectionItems(menu)) menu.addSeparator();
+      this.addViewItems(menu, event, touch);
     }
-    if (this.addSelectionItems(menu)) menu.addSeparator();
-    this.addViewItems(menu, event, touch);
+    menu.addSeparator();
+    menu.addItem(item => item.setTitle("Cheat sheet").setIcon("circle-help").onClick(() => this.showCheatSheet()));
     this.showMapMenu(menu, event, touch);
+  }
+
+  showCheatSheet() {
+    this.activeMapMenu?.hide();
+    this.toolbar.querySelector(".nmm-more-tools[aria-expanded='true']")?.click();
+    const modal = new Modal(this.app);
+    modal.setTitle("NotMindmap cheat sheet");
+    modal.contentEl.addClass("nmm-cheat-sheet");
+    const section = (heading, entries) => {
+      modal.contentEl.createEl("h3", { text: heading });
+      const list = modal.contentEl.createEl("dl");
+      for (const [input, action] of entries) {
+        list.createEl("dt", { text: input });
+        list.createEl("dd", { text: action });
+      }
+    };
+    section("Keyboard", [
+      ["F2", "Edit the selected node."],
+      ["Enter / Shift+Enter", "With a node selected, add a sibling below or above."],
+      ["Tab", "Add a child to a text node. While editing, save the text first."],
+      ["Enter / Esc", this.touchUI ? "While editing text, press Esc to cancel. On touch, tap away to save." :
+        "While editing node text, press Enter to save or Esc to cancel."],
+      ["Ctrl/Cmd+Enter", "Insert a line break in ordinary node text. Save a code block or callout."],
+      ["Ctrl/Cmd+K", "Insert a note link while editing."],
+      ["Ctrl/Cmd+C, X, V", "Copy or cut selected branches. Paste into one selected node."],
+      ["Ctrl/Cmd+Z / Shift+Z", "Undo or redo a map edit."],
+      ["Delete", "Delete the selected nodes."],
+    ]);
+    section(this.touchUI ? "Touch gestures" : "Mouse gestures", this.touchUI ? [
+      ["Double-tap node text", "Edit the node."],
+      ["Touch and hold", "Open the node or canvas menu."],
+      ["Select multiple nodes", "Start from the canvas menu, then tap nodes to add or remove them."],
+      ["Drag the canvas / Pinch", "Pan or zoom."],
+    ] : [
+      ["Shift or Ctrl/Cmd + click", "Add or remove a node from the selection."],
+      ["Drag empty canvas", "Draw a selection box."],
+      ["Right-drag / Ctrl+scroll", "Pan or zoom."],
+    ]);
+    section("Focus Reading", [
+      ["Arrow keys / WASD", "Move through the tree."],
+      ["Space / Shift+Space", "Continue reading or return to the last visit."],
+      [this.touchUI ? "Tap a lit ancestor" : "Click a lit ancestor", "Jump directly back to that node."],
+      ["Esc", "Exit at the current map position."],
+    ]);
+    modal.open();
   }
 
   addViewItems(menu, zoomAnchor, touch) {

@@ -106,6 +106,17 @@
     box-shadow: none;
   }
 }
+.nmm-cheat-sheet h3 { margin: 1em 0 .35em; font-size: var(--font-ui-medium); }
+.nmm-cheat-sheet h3:first-child { margin-top: 0; }
+.nmm-cheat-sheet dl {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 6px 12px;
+  margin: 0;
+  font-size: var(--font-ui-small);
+}
+.nmm-cheat-sheet dt { font-weight: 600; }
+.nmm-cheat-sheet dd { margin: 0; color: var(--text-muted); }
 .nmm-boundary-hint { color: var(--text-muted); font-size: var(--font-ui-small); }
 .nmm-toolbar button:not(:disabled):hover { background: var(--background-modifier-hover); }
 .nmm-toolbar .nmm-markdown-button {

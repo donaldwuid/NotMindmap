@@ -1337,6 +1337,27 @@
       await until(() => tab.view.getViewType() === "markdown", "The return button did not reopen Markdown");
     },
 
+    async "Open the same cheat sheet from the final toolbar button and canvas menu item"() {
+      const { view } = await open("cheat sheet", "# Root ^root\n");
+      const help = view.toolbar.querySelector('button[aria-label="Cheat sheet"]');
+      check(help === [...view.toolbar.querySelectorAll("button")].at(-1), "Help is not the final toolbar button");
+      const sheet = () => document.querySelector(".modal .nmm-cheat-sheet");
+      help.click();
+      const toolbarSheet = await until(sheet, "The toolbar did not open the cheat sheet");
+      const content = toolbarSheet.textContent;
+      check(content.includes("Shift+Enter") && content.includes("WASD") && content.includes("Right-drag"),
+        "The cheat sheet missed keyboard shortcuts or mouse gestures");
+      toolbarSheet.closest(".modal").querySelector(".modal-close-button, .modal-header-button").click();
+      clickContext(view.canvas, ...center(view.canvas));
+      const entry = await menuItem("Cheat sheet");
+      check(entry === [...entry.closest(".menu").querySelectorAll(".menu-item")].at(-1),
+        "Help is not the final canvas menu item");
+      entry.click();
+      const canvasSheet = await until(sheet, "The canvas menu did not open the cheat sheet");
+      check(canvasSheet.textContent === content, "The entries opened different cheat sheets");
+      canvasSheet.closest(".modal").querySelector(".modal-close-button, .modal-header-button").click();
+    },
+
     async "At phone width, add children and siblings, keep editing visible, and save on tap away"() {
       const win = tab.containerEl.ownerDocument.defaultView;
       const matchMedia = win.matchMedia;
@@ -1406,6 +1427,7 @@
           document.elementFromPoint(...center(quickAdds[0])) === quickAdds[0], "The node does not have one usable add button");
         const controls = ["Back to Markdown", "Undo", "Redo", "Add child", "Add sibling below", "Add sibling above"].map(button);
         const more = button("More map controls");
+        const help = button("Cheat sheet");
         const foldButton = button("Collapse all");
         const levelButton = button("Expand to level…");
         const searchButton = button("Find nodes");
@@ -1413,7 +1435,7 @@
         const width = view.contentEl.style.width;
         view.contentEl.style.width = "320px";
         await until(() => inRow(more) && !inRow(foldButton), "Folding should move to More at 320px");
-        check([...controls, more].every(inRow), "Primary controls spilled outside the toolbar at 320px");
+        check([...controls, more, help].every(inRow), "Primary controls spilled outside the toolbar at 320px");
         for (const label of ["Undo", "Redo", "Find nodes"]) {
           const icons = button(label).querySelectorAll("svg");
           check(icons.length === 1 && icons[0].getAttribute("class") === "nmm-toolbar-glyph" &&
@@ -1423,24 +1445,24 @@
         more.click();
         check(foldButton.getBoundingClientRect().top > more.getBoundingClientRect().bottom &&
           view.canvas.getBoundingClientRect().top === canvasTop, "More controls did not open as an overlay");
-        view.contentEl.style.width = "355px";
+        view.contentEl.style.width = "387px";
         await until(() => [foldButton, levelButton, button("Expand all")].every(inRow) && !inRow(searchButton),
-          "Folding should fit before Search at 355px");
+          "Folding should fit before Search at 387px");
         check(searchButton.getBoundingClientRect().top > more.getBoundingClientRect().bottom,
           "Search did not stay in More while it was open");
         more.click();
-        view.contentEl.style.width = "390px";
-        await until(() => inRow(searchButton), "Search should use the available space at 390px");
-        check([...controls, foldButton, levelButton, searchButton, more].every(inRow),
-          "Inline controls or More spilled outside the toolbar at 390px");
+        view.contentEl.style.width = "422px";
+        await until(() => inRow(searchButton), "Search should use the available space at 422px");
+        check([...controls, foldButton, levelButton, searchButton, more, help].every(inRow),
+          "Inline controls or More spilled outside the toolbar at 422px");
         const undo = button("Undo").getBoundingClientRect();
         const redo = button("Redo").getBoundingClientRect();
-        const overflow = more.getBoundingClientRect();
+        const last = help.getBoundingClientRect();
         const toolbar = view.toolbar.getBoundingClientRect();
         check(undo.width === 30 && undo.height === 36 && Math.abs(redo.left - undo.right - 2) < 1,
           "History controls should have a 2px gap and keep their touch targets");
-        check(Math.abs(toolbar.right - overflow.right - 4) < 1,
-          "The toolbar did not distribute the spare width before More");
+        check(Math.abs(toolbar.right - last.right - 4) < 1,
+          "The toolbar did not distribute the spare width before Help");
         view.contentEl.style.width = "720px";
         await until(() => more.hidden && inRow(button("Select multiple nodes")),
           "More did not disappear once all groups fit");
