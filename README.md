@@ -13,7 +13,7 @@ Along with smooth everyday mind map editing, here’s what stands out.
 ## Standout features
 
 - **Desktop and mobile.** Use keyboard shortcuts and drag-and-drop on desktop, or touch gestures and long-press menus on mobile. Move selected branches together to reorganize related ideas in one edit.
-- **Editable tables.** Compare values while keeping the header and first column in view. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown. Wide tables get more room by default. Tall tables scroll within half the window height, with a small allowance to fit tables that only just exceed that limit. Tables with substantial overflow can expand in place and return to their original size.
+- **Editable tables.** Compare values while keeping the header and first column in view. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown. Tables grow to fit modest overflow in either direction. On mobile, table cards fit within the map viewport width. Tables with substantial overflow can expand in place and return to their original size.
 
   ![Editable tables demo](assets/features/tables.gif)
 - **Summaries.** Capture the takeaway from one or more branches, including their descendants. Select a summary and drag its range handles to adjust the covered sibling branches. A branch summary stays visible when the branch is folded.
@@ -34,7 +34,7 @@ Along with smooth everyday mind map editing, here’s what stands out.
 - **Focus Selection.** Highlight one or more nodes and trace their paths to the root while the full map stays visible and editable. Compare ideas across branches with their surrounding context in view.
 
   ![Select two nodes and highlight their paths across branches](assets/features/focus-selection.gif)
-- **Focus Reading.** Follow the document one node at a time with a moving spotlight. Click a lit ancestor to return to it, step through your visits, or listen with a compatible offline system voice. Use **Focus Branch** to view a single subtree.
+- **Focus Reading.** Follow the document one node at a time with a moving spotlight. Use the arrows or WASD to navigate between nodes and continue across branches. Expand the current table in place while reading. Click a lit ancestor to return to it, step through your visits, or listen with a compatible offline system voice. Use **Focus Branch** to view a single subtree.
 
   ![Follow the spotlight through the document and return to a lit ancestor](assets/features/focus.gif)
 

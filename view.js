@@ -435,9 +435,10 @@ class MindMapView extends FileView {
     this.focusRelations = [this.svg, this.boundaryBorders, this.boundaryLabels, this.arrowOverlay, this.arrowLabels, this.arrowHandles];
     this.canvas.addEventListener("click", event => {
       if (!this.nodeFocus || !this.tree.contains(event.target)) return;
+      const card = event.target.closest(".nmm-card");
+      if (event.target.closest(".nmm-table-size") && card === this.cards.get(this.nodeFocus.node)) return;
       event.preventDefault();
       event.stopPropagation();
-      const card = event.target.closest(".nmm-card");
       if (card) this.visitFocusNode(this.focusAncestorCards.get(card));
     }, true);
     for (const type of ["dblclick", "dragstart", "paste"]) {
@@ -455,6 +456,8 @@ class MindMapView extends FileView {
           this.exitFocus();
         } else if (!event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey &&
             !event.target.closest("input, textarea, [contenteditable]")) {
+          const tableSize = event.target.closest(".nmm-table-size");
+          if (tableSize && (event.key === "Enter" || (event.key === " " && !event.shiftKey))) return;
           const direction = FOCUS_KEYS[event.key.toLowerCase()];
           if (direction || event.key === " ") {
             event.preventDefault();
@@ -1695,17 +1698,17 @@ class MindMapView extends FileView {
     const controls = nav.createDiv("nmm-focus-buttons");
     const directions = controls.createDiv({ cls: "nmm-focus-group nmm-focus-directions", attr: { role: "group", "aria-label": "Node directions" } });
     this.focusDirections = [
-      ["previous", "chevron-up", "Previous sibling", "W", "ArrowUp"],
+      ["previous", "chevron-up", "Up", "W", "ArrowUp"],
       ["parent", "chevron-left", "Parent", "A", "ArrowLeft"],
-      ["next", "chevron-down", "Next sibling", "S", "ArrowDown"],
-      ["child", "chevron-right", "First child", "D", "ArrowRight"],
+      ["next", "chevron-down", "Down", "S", "ArrowDown"],
+      ["child", "chevron-right", "Right", "D", "ArrowRight"],
     ].map(([direction, icon, label, letter, arrow]) => {
       const go = () => this.navigateFocus(direction);
       const button = this.toolbarIcon(directions, icon, label, go);
       button.title = label + " · " + letter + " / " + arrow;
       button.setAttribute("aria-keyshortcuts", letter + " " + arrow);
       button.style.gridArea = direction;
-      return { direction, button };
+      return { direction, button, shortcut: letter + " / " + arrow };
     });
     const steps = controls.createDiv({ cls: "nmm-focus-group", attr: { role: "group", "aria-label": "Reading steps" } });
     this.stepBack = this.toolbarIcon(steps, "skip-back", "Step Back", () => this.stepFocus(true));
@@ -1714,7 +1717,6 @@ class MindMapView extends FileView {
     this.stepForward.title = "Step Forward · Space";
     this.stepBack.setAttribute("aria-keyshortcuts", "Shift+Space");
     this.stepForward.setAttribute("aria-keyshortcuts", "Space");
-    this.stepForward.classList.add("nmm-focus-forward");
     const tools = controls.createDiv({ cls: "nmm-focus-group", attr: { role: "group", "aria-label": "Read aloud, search, and exit" } });
     this.focusSpeechButton = this.toolbarIcon(tools, "volume-2", "Read aloud", () => {
       if (this.focusSpeechEnabled) return this.stopFocusSpeech();
@@ -1870,11 +1872,13 @@ class MindMapView extends FileView {
     const parent = this.focusParent(node);
     if (direction === "parent") return parent;
     if (direction === "child") {
-      return node.children.find(child => !this.summaryTargets.has(child)) ?? this.summaryByNode.get(node)?.[0]?.target;
+      return this.focusChildren(node)[0] ?? this.focusOrder(true).next.get(node);
     }
-    if (this.summaryTargets.has(node)) return;
-    const siblings = (parent?.children ?? this.doc.roots).filter(item => !this.summaryTargets.has(item));
-    return siblings[siblings.indexOf(node) + (direction === "previous" ? -1 : 1)];
+    const previous = direction === "previous";
+    const siblings = this.focusChildren(parent);
+    const index = siblings.indexOf(node);
+    return (index >= 0 ? siblings[index + (previous ? -1 : 1)] : undefined) ??
+      this.focusOrder(false)[previous ? "previous" : "next"].get(node);
   }
 
   navigateFocus(direction) {
@@ -1885,31 +1889,42 @@ class MindMapView extends FileView {
     this.visitFocusNode(node);
   }
 
+  focusChildren(node) {
+    return [
+      ...(node?.children ?? this.doc.roots).filter(child => !this.summaryTargets.has(child)),
+      ...(this.summaryByNode.get(node ?? null) ?? []).map(group => group.target),
+    ];
+  }
+
+  focusOrder(depthFirst) {
+    const state = this.nodeFocus;
+    if (state.orders?.doc !== this.doc) state.orders = { doc: this.doc };
+    const key = depthFirst ? "depth" : "breadth";
+    if (state.orders[key]) return state.orders[key];
+    const queue = this.focusChildren(null);
+    if (depthFirst) queue.reverse();
+    const seen = new Set();
+    const previous = new Map();
+    const next = new Map();
+    let prior;
+    for (let index = 0; depthFirst ? queue.length : index < queue.length; index++) {
+      const node = depthFirst ? queue.pop() : queue[index];
+      if (seen.has(node)) continue;
+      seen.add(node);
+      if (prior) {
+        next.set(prior, node);
+        previous.set(node, prior);
+      }
+      prior = node;
+      const children = this.focusChildren(node);
+      for (const child of depthFirst ? children.reverse() : children) queue.push(child);
+    }
+    return state.orders[key] = { previous, next };
+  }
+
   nextFocusStep() {
     const state = this.nodeFocus;
-    if (state.index + 1 < state.history.length) return state.history[state.index + 1];
-    if (state.order?.doc !== this.doc || state.order.depthFirst !== state.depthFirst) {
-      const children = node => [
-        ...(node?.children ?? this.doc.roots).filter(child => !this.summaryTargets.has(child)),
-        ...(this.summaryByNode.get(node) ?? []).map(group => group.target),
-      ];
-      const queue = children(null);
-      if (state.depthFirst) queue.reverse();
-      const seen = new Set();
-      const next = new Map();
-      let previous;
-      for (let index = 0; state.depthFirst ? queue.length : index < queue.length; index++) {
-        const node = state.depthFirst ? queue.pop() : queue[index];
-        if (seen.has(node)) continue;
-        seen.add(node);
-        if (previous) next.set(previous, node);
-        previous = node;
-        const descendants = children(node);
-        for (const child of state.depthFirst ? descendants.reverse() : descendants) queue.push(child);
-      }
-      state.order = { doc: this.doc, depthFirst: state.depthFirst, next };
-    }
-    return state.order.next.get(state.node);
+    return state.history[state.index + 1] ?? this.focusOrder(state.depthFirst).next.get(state.node);
   }
 
   stepFocus(back) {
@@ -1927,15 +1942,19 @@ class MindMapView extends FileView {
     this.updateHistoryButtons();
     this.updateSearchBack();
     if (!active) return;
-    for (const { direction, button } of this.focusDirections) {
-      button.disabled = !this.focusNeighbor(direction);
+    for (const { direction, button, shortcut } of this.focusDirections) {
+      const target = this.focusNeighbor(direction);
+      button.disabled = !target;
+      const label = button.getAttribute("aria-label");
+      const destination = target?.text?.trim().slice(0, 48);
+      button.title = (destination ? label + " → " + destination : label) + " · " + shortcut;
     }
     this.stepBack.disabled = this.nodeFocus.index === 0;
     this.stepForward.disabled = !this.nextFocusStep();
     this.focusOrderLabel.setText(this.nodeFocus.depthFirst ? "Depth-first" : "Breadth-first");
     const activeButton = this.canvas.ownerDocument.activeElement;
     if (this.focusNavigation.contains(activeButton) && activeButton.disabled) {
-      this.focusSearch.focus({ preventScroll: true });
+      this.cards.get(this.nodeFocus.node)?.querySelector(".nmm-title")?.focus({ preventScroll: true });
     }
   }
 
@@ -2023,8 +2042,11 @@ class MindMapView extends FileView {
     for (const card of this.cards.values()) {
       const ancestor = this.focusAncestorCards.has(card);
       card.inert = Boolean(active && card !== active && !ancestor);
-      for (const control of card.querySelectorAll(".nmm-node-actions, .nmm-table-grip, .nmm-image-handle, .nmm-sort, .nmm-table-tools, .nmm-table-size")) {
+      for (const control of card.querySelectorAll(".nmm-node-actions, .nmm-table-grip, .nmm-image-handle, .nmm-sort, .nmm-table-tools")) {
         control.inert = Boolean(active);
+      }
+      for (const button of card.querySelectorAll(".nmm-table-size")) {
+        button.inert = Boolean(active && card !== active);
       }
     }
     for (const layer of this.focusRelations) layer.toggleAttribute("inert", Boolean(active));
@@ -4043,7 +4065,6 @@ class MindMapView extends FileView {
     const controls = wrapper.createDiv("nmm-table-tools");
     const sortKey = JSON.stringify([node.id ?? node.line, node.tables.indexOf(table), table.rows[0]]);
     const sort = () => this.tableSorts.get(sortKey);
-    if (table.rules.length >= 5) card.classList.add("nmm-wide-table-card");
     const sourceOrder = table.rows.slice(1).map((_, index) => index + 1);
     let order = sourceOrder;
     let editing = false;
@@ -4238,6 +4259,7 @@ class MindMapView extends FileView {
     wrapper.addEventListener("focusout", event => {
       if (!wrapper.contains(event.relatedTarget)) wrapper.classList.remove("nmm-table-active");
     });
+    const cellRenders = [];
     table.rows.forEach((row, r) => {
       const tr = (r === 0 ? headers : body).createEl("tr");
       tr.dataset.sourceRow = String(r);
@@ -4245,7 +4267,7 @@ class MindMapView extends FileView {
       row.slice(0, table.rules.length).forEach((value, c) => {
         const td = tr.createEl(r === 0 ? "th" : "td");
         const cell = td.createDiv({ cls: "nmm-cell", attr: { tabindex: "0", role: "button", title: "Double-click or press Enter to edit" } });
-        if (value) this.renderMarkdown(value.replace(/\\\|/g, "|"), cell);
+        if (value) cellRenders.push(this.renderMarkdown(value.replace(/\\\|/g, "|"), cell));
         cell.addEventListener("focusin", () => Object.assign(selected, { row: r, col: c }));
         const begin = () => {
           if (editing) return;
@@ -4352,7 +4374,7 @@ class MindMapView extends FileView {
       else this.expandedTables.delete(node);
       updateSize();
       this.keepPosition(node, position);
-      if (expanded) this.showNodeInViewport(node, false);
+      if (expanded || this.nodeFocus?.node === node) this.showNodeInViewport(node, false);
       if (toggleSize.hidden && toggleSize.ownerDocument.activeElement === toggleSize) {
         card.querySelector(".nmm-title").focus({ preventScroll: true });
       }
@@ -4364,12 +4386,21 @@ class MindMapView extends FileView {
       const owner = scroll.ownerDocument.defaultView;
       const style = owner.getComputedStyle(scroll);
       const limit = owner.innerHeight * parseFloat(style.getPropertyValue("--nmm-table-height-limit")) / 100;
-      const slack = parseFloat(style.getPropertyValue("--nmm-table-height-slack"));
+      const fitRatio = parseFloat(style.getPropertyValue("--nmm-table-fit-ratio"));
       const fullHeight = grid.offsetHeight + scroll.offsetHeight - scroll.clientHeight;
-      scroll.classList.toggle("nmm-table-fit-height", !expanded && fullHeight <= limit + slack);
-      toggleSize.hidden = !expanded &&
-        scroll.scrollWidth - scroll.clientWidth < Math.max(96, scroll.clientWidth * .25) &&
-        scroll.scrollHeight - scroll.clientHeight < Math.max(96, scroll.clientHeight * .25);
+      scroll.classList.toggle("nmm-table-fit-height", !expanded && fullHeight * fitRatio <= limit);
+      const viewportWidth = this.touchUI
+        ? this.contentEl.clientWidth * parseFloat(style.getPropertyValue("--nmm-table-mobile-width")) / 100
+        : Infinity;
+      const defaultWidth = Math.min(viewportWidth, parseFloat(style.getPropertyValue("--nmm-table-default-width")));
+      const availableWidth = defaultWidth - (card.offsetWidth - scroll.clientWidth);
+      wrapper.classList.toggle("nmm-table-fit-width",
+        availableWidth + 1 >= grid.offsetWidth * fitRatio);
+
+      const canWiden = card.offsetWidth + 1 < viewportWidth;
+      const needsWidth = canWiden && scroll.clientWidth < scroll.scrollWidth * fitRatio;
+      const needsHeight = scroll.clientHeight < scroll.scrollHeight * fitRatio;
+      toggleSize.hidden = !expanded && !needsWidth && !needsHeight;
     };
     const updateSize = () => {
       wrapper.classList.toggle("nmm-table-expanded", expanded);
@@ -4385,6 +4416,9 @@ class MindMapView extends FileView {
     resize.observe(scroll);
     resize.observe(grid);
     this.renderers.register(() => resize.disconnect());
+    void Promise.all(cellRenders).then(() => {
+      if (scroll.isConnected) updateOverflow();
+    });
     updateSort();
   }
 

@@ -528,7 +528,7 @@
       clickContext(title(view, "branch"), ...center(title(view, "branch")));
       (await menuItem("Focus Reading")).click();
       await until(() => !view.focusNavigation.hidden, "Node focus did not open");
-      const [up, left, down, right] = ["Previous sibling", "Parent", "Next sibling", "First child"]
+      const [up, left, down, right] = ["Up", "Parent", "Down", "Right"]
         .map(label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]').getBoundingClientRect());
       check(up.top < down.top && Math.abs(up.x - down.x) < 1 &&
         Math.abs(left.y - down.y) < 1 && Math.abs(right.y - down.y) < 1 && left.x < down.x && down.x < right.x,
@@ -590,7 +590,7 @@
         getComputedStyle(branchCard).backgroundImage === fill && branchCard.className === normalCardClass &&
         edgeStyle(view.branchEdges.get(view.doc.resolve("branch"))) === normalEdgeStyle,
         "Focus changed source styles or left hidden nodes interactive");
-      click("First child");
+      click("Right");
       check(view.nodeFocus.node.id === "child" && !card(view, "child").inert && !document.querySelector(".menu-item"),
         "First child did not open directly through its fold");
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -672,6 +672,25 @@
       key(title(view, "root"), "d");
       await until(() => !view.cameraPan && inFrame("child"), "Directional navigation did not reveal the child");
       check(view.canvas.scrollLeft === 0 && view.canvas.scrollTop === 0, "Element focus scrolled the canvas independently of the camera");
+      view.exitFocus();
+    },
+
+    async "Keep directional navigation available across branch edges"() {
+      const source = "# Root ^root\n\n- A ^a\n  - A1 ^a1\n- B ^b\n  - B1 ^b1\n";
+      const { view } = await open("focus direction fallback", source);
+      await view.enterNodeFocus(view.doc.resolve("a1"));
+      const button = label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]');
+      check(!button("Right").disabled && !button("Down").disabled, "A leaf lost both ways to continue");
+      button("Down").click();
+      check(view.nodeFocus.node.id === "b1" && button("Down").disabled, "Down did not cross to the next branch");
+      key(title(view, "b1"), "w");
+      check(view.nodeFocus.node.id === "a1", "Up did not cross back to the previous branch");
+      key(title(view, "a1"), "ArrowRight");
+      check(view.nodeFocus.node.id === "b" && view.focusOrderLabel.textContent === "Depth-first",
+        "Right did not continue in depth-first order after a leaf");
+      key(title(view, "b"), "ArrowLeft");
+      check(view.nodeFocus.node.id === "root" && button("Parent").disabled,
+        "Left did not stop at the root");
       view.exitFocus();
     },
 
@@ -1302,10 +1321,10 @@
           "The first phone-width focus entry should expose the theme at the lit node");
         nativeBar.remove();
         const focusControl = label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]');
-        const firstChild = focusControl("First child");
+        const firstChild = focusControl("Right");
         check(firstChild.querySelector("svg") && within(firstChild, view.canvas) && within(focusControl("Exit Focus"), view.canvas),
           "Direction arrows did not fit the phone viewport");
-        const [w, a, s, d] = ["Previous sibling", "Parent", "Next sibling", "First child"]
+        const [w, a, s, d] = ["Up", "Parent", "Down", "Right"]
           .map(label => focusControl(label).getBoundingClientRect());
         check(w.y < s.y && Math.abs(w.x - s.x) < 1 &&
           Math.abs(a.y - s.y) < 1 && Math.abs(d.y - s.y) < 1 && a.x < s.x && s.x < d.x,
@@ -2196,15 +2215,32 @@
       }
     },
 
+    async "Fit a four-column table with a long horizontal scrollbar thumb"() {
+      const { view } = await open("fit wide table", "# Root\n\n| One | Two | Three | Four |\n| --- | --- | --- | --- |\n| A | B | C | D |\n");
+      const scroll = view.canvas.querySelector(".nmm-table-scroll");
+      const grid = scroll.querySelector("table");
+      const tableCard = scroll.closest(".nmm-card");
+      grid.style.width = "575px";
+      await until(() => tableCard.offsetWidth > 550 && scroll.scrollWidth === scroll.clientWidth,
+        "A slightly wide table did not fit in its card");
+      const fitted = tableCard.offsetWidth;
+      view.setZoom(.5);
+      check(tableCard.offsetWidth === fitted && scroll.scrollWidth === scroll.clientWidth,
+        "Zoom changed the table layout or scrollbar");
+      grid.style.width = "750px";
+      await until(() => tableCard.offsetWidth === 550 && scroll.scrollWidth > scroll.clientWidth,
+        "A much wider four-column table did not keep horizontal scrolling");
+    },
+
     async "Fit a table with only a little vertical overflow"() {
       const { view } = await open("fit table", "# Root\n\n| Column |\n| --- |\n| Value |\n");
       const scroll = view.canvas.querySelector(".nmm-table-scroll");
       const grid = scroll.querySelector("table");
       const limit = scroll.ownerDocument.defaultView.innerHeight / 2;
-      grid.style.height = limit + 16 + "px";
+      grid.style.height = limit * 1.18 + "px";
       await until(() => scroll.clientHeight > limit && scroll.scrollHeight === scroll.clientHeight,
         "A table just over half the window height did not fit in its card");
-      grid.style.height = limit + 80 + "px";
+      grid.style.height = limit * 1.3 + "px";
       await until(() => Math.abs(scroll.clientHeight - limit) < 2 && scroll.scrollHeight > scroll.clientHeight,
         "A substantially taller table did not return to the scrolling height limit");
     },
@@ -2242,8 +2278,7 @@
       }, "A table with substantial overflow did not offer expansion");
       const tableCard = scroll.closest(".nmm-card");
       const compact = tableCard.offsetWidth;
-      check(parseFloat(getComputedStyle(tableCard).maxWidth) > 550 || view.contentEl.clientWidth <= 650,
-        "A many-column table uses the ordinary card width");
+      check(compact === 550, "A substantially wider table did not use the common card width");
       toggle.click();
       check(tableCard.offsetWidth >= compact && Math.abs(parseFloat(getComputedStyle(scroll).maxHeight) - windowHeight * .86) < 1 &&
         toggle.getAttribute("aria-pressed") === "true", "Expanding did not give the table more space in its card");
@@ -2252,6 +2287,18 @@
       toggle.click();
       check(tableCard.offsetWidth === compact && toggle.getAttribute("aria-pressed") === "false" &&
         await read() === source, "Restoring the table did not return to the original view or changed Markdown");
+
+      const tableNode = [...view.cards].find(([, card]) => card === tableCard)[0];
+      await view.enterNodeFocus(tableNode);
+      check(!toggle.inert && tableCard.querySelector(".nmm-table-tools").inert,
+        "Focus Reading did not leave only the table-size control available");
+      toggle.click();
+      check(view.nodeFocus.node === tableNode && toggle.getAttribute("aria-pressed") === "true" &&
+        getComputedStyle(corner).position === "sticky", "Focus Reading blocked the expansion or lost the table");
+      toggle.click();
+      check(view.nodeFocus.node === tableNode && tableCard.offsetWidth === compact && await read() === source,
+        "Restoring size left Focus Reading or changed Markdown");
+      view.exitFocus();
     },
 
     async "Sort and drag table rows and columns with byte-exact undo"() {
