@@ -16,31 +16,32 @@ Open a Markdown note and choose **Mindmap Mode (by NotMindmap)** from the note m
 
 Along with smooth everyday mind map editing, here’s what stands out.
 
-- **Desktop and mobile.** Use keyboard shortcuts and drag-and-drop on desktop, or touch gestures and long-press menus on mobile. Move selected branches together to reorganize related ideas in one edit.
-- **Editable tables.** Compare values while keeping the header and first column in view. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown. Tables grow to fit modest overflow in either direction. On mobile, table cards fit within the map viewport width. Tables with substantial overflow can expand in place and return to their original size.
+- **Desktop and mobile.** Keyboard shortcuts and drag-and-drop on desktop. Touch editing, gestures, and multi-node moves on mobile.
+- **Editable tables.** Edit and reorganize Markdown tables in the map, with frozen headers and first columns, sort previews, and an expandable view.
 
   ![Editable tables demo](assets/features/tables.gif)
-- **Summaries.** Capture the takeaway from one or more branches, including their descendants. Select a summary and drag its range handles to adjust the covered sibling branches. A branch summary stays visible when the branch is folded.
+- **Summaries.** Capture the takeaway from one or more branches. Summaries stay visible when their branches are folded.
 
   ![Summaries demo](assets/features/summaries.gif)
-- **Labeled cross-links.** Explain how ideas in separate branches relate, with labels edited directly in the map. Each idea keeps its place in the Markdown hierarchy.
+- **Labeled cross-links.** Show how ideas across branches relate while keeping their place in the Markdown outline.
 
   ![Create a cross-link, then edit and save its label](assets/features/cross-links.gif)
-- **Boundaries.** Group related nodes and label what they have in common. The boundary follows its member nodes as the map lays them out.
+- **Boundaries.** Group related nodes with labeled outlines that follow the map layout.
 
   ![Create a boundary, then edit and save its label](assets/features/boundaries.gif)
-- **Node markers.** Mark ratings, priorities, progress, verification status, and numbered steps with prominent corner icons whose emoji stay directly in the Markdown text. Click an icon to replace or remove it.
-  ![Add a node marker, replace it from the corner icon, and track progress](assets/features/markers.gif)
-- **Tasks, Callouts, and code blocks.** Check off tasks, keep warnings and explanations in native Obsidian Callouts, and edit fenced code in place with whitespace preserved. All are stored directly in the note body.
-- **Reference previews.** Read a linked note or passage beside the map, with a table of contents for navigating the reference.
-
-  ![Reference previews demo](assets/features/reference-preview.gif)
-- **Focus Selection.** Highlight one or more nodes and trace their paths to the root while the full map stays visible and editable. Compare ideas across branches with their surrounding context in view.
-
-  ![Select two nodes and highlight their paths across branches](assets/features/focus-selection.gif)
-- **Focus Reading.** Follow the document one node at a time with a moving spotlight. Use the arrows or WASD to navigate between nodes and continue across branches. Open links and expand the current table while reading. When you exit, the map stays where you left it. Click a lit ancestor to return to it. Use **Space** to keep reading a branch before moving to the next, and **Shift+Space** to revisit the last node you read. You can also listen with a compatible offline system voice. Use **Focus Branch** to view a single subtree.
+- **Focus Reading.** Follow a moving spotlight through the document, one branch at a time, with visit history and offline read-aloud.
 
   ![Follow the spotlight through the document and return to a lit ancestor](assets/features/focus.gif)
+- **Focus Selection.** Highlight selected nodes and their paths to the root while keeping the full map visible and editable.
+
+  ![Select two nodes and highlight their paths across branches](assets/features/focus-selection.gif)
+- **Node markers.** See priorities, progress, and ratings at a glance with corner icons stored as emoji in Markdown.
+
+  ![Add a node marker, replace it from the corner icon, and track progress](assets/features/markers.gif)
+- **Tasks, Callouts, and code blocks.** Edit native Obsidian content directly in the map.
+- **Reference previews.** Read linked notes and passages alongside the map.
+
+  ![Reference previews demo](assets/features/reference-preview.gif)
 
 ## Installation
 
