@@ -2209,8 +2209,8 @@
       const last = header.cells[header.cells.length - 1];
       await until(() => last.textContent.includes("Column 12"), "Table text did not render");
       const windowHeight = view.canvas.ownerDocument.defaultView.innerHeight;
-      check(Math.abs(parseFloat(getComputedStyle(scroll).maxHeight) - windowHeight * .7) < 1,
-        "The vertical scrolling threshold is not 70% of the window height");
+      check(Math.abs(parseFloat(getComputedStyle(scroll).maxHeight) - windowHeight * .5) < 1,
+        "The vertical scrolling threshold is not 50% of the window height");
       for (const row of scroll.querySelectorAll("tbody tr")) row.style.height = windowHeight / 10 + "px";
       check(scroll.scrollWidth > scroll.clientWidth && scroll.scrollHeight > scroll.clientHeight,
         "The table did not overflow in both directions");
@@ -2232,7 +2232,7 @@
       check(parseFloat(getComputedStyle(tableCard).maxWidth) > 550 || view.contentEl.clientWidth <= 650,
         "A many-column table uses the ordinary card width");
       toggle.click();
-      check(tableCard.offsetWidth >= compact && parseFloat(getComputedStyle(scroll).maxHeight) > windowHeight * .7 &&
+      check(tableCard.offsetWidth >= compact && Math.abs(parseFloat(getComputedStyle(scroll).maxHeight) - windowHeight * .86) < 1 &&
         toggle.getAttribute("aria-pressed") === "true", "Expanding did not give the table more space in its card");
       check(scroll.querySelector("thead th") === corner && getComputedStyle(corner).position === "sticky",
         "Expansion replaced or unfroze the table");

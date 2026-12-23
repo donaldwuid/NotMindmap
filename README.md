@@ -13,7 +13,7 @@ Along with smooth everyday mind map editing, here’s what stands out.
 ## Standout features
 
 - **Desktop and mobile.** Use keyboard shortcuts and drag-and-drop on desktop, or touch gestures and long-press menus on mobile. Move selected branches together to reorganize related ideas in one edit.
-- **Editable tables.** Compare values while keeping the header and first column in view. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown. Wide tables get more room by default. Tables with substantial overflow can expand in place and return to their original size.
+- **Editable tables.** Compare values while keeping the header and first column in view. Edit cells, drag rows and columns, and preview a sort before saving it to Markdown. Wide tables get more room by default. Tables scroll vertically when they exceed half the window height. Tables with substantial overflow can expand in place and return to their original size.
 
   ![Editable tables demo](assets/features/tables.gif)
 - **Summaries.** Capture the takeaway from one or more branches, including their descendants. Select a summary and drag its range handles to adjust the covered sibling branches. A branch summary stays visible when the branch is folded.
