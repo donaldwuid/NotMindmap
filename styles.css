@@ -163,7 +163,18 @@
   flex: none;
   width: 30px;
 }
-.nmm-touch .nmm-toolbar svg { width: 17px; height: 17px; }
+.nmm-touch .nmm-toolbar .nmm-toolbar-glyph {
+  display: block;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  background-image: none;
+  mask-image: none;
+}
+.nmm-touch .nmm-toolbar .nmm-icon-button { background-image: none; }
+.nmm-touch .nmm-toolbar .nmm-icon-button::before,
+.nmm-touch .nmm-toolbar .nmm-icon-button::after { content: none; }
 .nmm-touch .nmm-toolbar .nmm-expand-controls button:last-child { min-width: 28px; }
 .nmm-touch .nmm-touch-hint { font-size: var(--font-ui-small); color: var(--text-muted); }
 .nmm-touch .nmm-branch { column-gap: 72px; }

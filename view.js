@@ -1265,6 +1265,12 @@ class MindMapView extends FileView {
     const button = this.button(parent, "", action, label);
     button.classList.add("nmm-icon-button");
     setIcon(button, icon);
+    if (this.touchUI && this.toolbar.contains(button)) {
+      // Keep Obsidian's shared icon styles out of the mobile toolbar.
+      const glyph = button.querySelector("svg");
+      glyph?.setAttribute("class", "nmm-toolbar-glyph");
+      glyph?.setAttribute("aria-hidden", "true");
+    }
     return button;
   }
 

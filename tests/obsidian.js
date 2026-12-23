@@ -1391,7 +1391,11 @@
         view.contentEl.style.width = "320px";
         await until(() => inRow(more) && !inRow(foldButton), "Folding should move to More at 320px");
         check([...controls, more].every(inRow), "Primary controls spilled outside the toolbar at 320px");
-        check(button("Undo").querySelector("svg").getBoundingClientRect().width >= 16, "Mobile toolbar icons are too small");
+        for (const label of ["Undo", "Redo", "Find nodes"]) {
+          const icons = button(label).querySelectorAll("svg");
+          check(icons.length === 1 && icons[0].getAttribute("class") === "nmm-toolbar-glyph" &&
+            getComputedStyle(icons[0]).width === "22px", label + " should use a single 22px toolbar glyph");
+        }
         const canvasTop = view.canvas.getBoundingClientRect().top;
         more.click();
         check(foldButton.getBoundingClientRect().top > more.getBoundingClientRect().bottom &&
