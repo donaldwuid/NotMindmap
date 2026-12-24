@@ -1919,6 +1919,15 @@
       check(imageControls().join() === "true,false" &&
         images()[0].querySelector(".nmm-image-preview-button svg") &&
         images()[0].querySelector(".nmm-image-handle svg"), "The clicked image did not show its preview and resize icons");
+      for (const button of images()[0].querySelectorAll("button")) {
+        const box = button.getBoundingClientRect();
+        const glyph = button.querySelector(".nmm-image-glyph")?.getBoundingClientRect();
+        check(glyph?.width > 0 && glyph.left >= box.left && glyph.right <= box.right &&
+          glyph.top >= box.top && glyph.bottom <= box.bottom &&
+          Math.abs(glyph.left + glyph.right - box.left - box.right) < 1 &&
+          Math.abs(glyph.top + glyph.bottom - box.top - box.bottom) < 1,
+          button.title + " icon is not centered inside the button");
+      }
       clickImage(1);
       check(imageControls().join() === "false,true", "Clicking the second image left controls on the first image");
       card(view, "picture").querySelector(".nmm-title").click();

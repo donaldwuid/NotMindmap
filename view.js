@@ -3165,6 +3165,12 @@ class MindMapView extends FileView {
     frame?.classList.add("nmm-image-selected");
   }
 
+  setImageGlyph(button) {
+    const glyph = button.querySelector("svg");
+    glyph?.setAttribute("class", "nmm-image-glyph");
+    glyph?.setAttribute("aria-hidden", "true");
+  }
+
   addImageControls(image, index, doc, node) {
     const frame = image.ownerDocument.createElement("span");
     frame.className = "nmm-image-frame";
@@ -3172,6 +3178,7 @@ class MindMapView extends FileView {
     frame.append(image);
     const actions = frame.createSpan("nmm-image-actions");
     const preview = this.toolbarIcon(actions, "eye", "Preview image", () => this.showImagePreview(image));
+    this.setImageGlyph(preview);
     preview.classList.add("nmm-image-preview-button");
     preview.setAttribute("aria-haspopup", "dialog");
     if (index === undefined) return;
@@ -3181,6 +3188,7 @@ class MindMapView extends FileView {
       menu.addItem(item => item.setTitle("Remove image").setIcon("trash-2").onClick(() => this.changeImage(doc, node, index)));
       this.showMenuAtButton(menu, options);
     });
+    this.setImageGlyph(options);
     options.classList.add("nmm-image-menu");
     options.setAttribute("aria-haspopup", "menu");
     options.inert = Boolean(this.nodeFocus);
@@ -3188,6 +3196,7 @@ class MindMapView extends FileView {
       type: "button", title: "Drag to resize image", "aria-label": "Drag to resize image", tabindex: "-1",
     } });
     setIcon(handle, "move-diagonal-2");
+    this.setImageGlyph(handle);
     handle.inert = Boolean(this.nodeFocus);
     handle.addEventListener("dragstart", event => event.preventDefault());
     handle.addEventListener("pointerdown", event => {

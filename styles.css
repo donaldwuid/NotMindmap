@@ -516,14 +516,26 @@
   gap: 2px;
 }
 .nmm-image-frame :is(.nmm-image-actions button, .nmm-image-handle) {
-  display: grid;
-  place-items: center;
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  flex: none;
   width: 22px;
   height: 22px;
+  min-width: 0;
+  min-height: 0;
   padding: 0;
   background: var(--background-primary);
 }
-.nmm-image-frame :is(.nmm-image-actions button, .nmm-image-handle) svg { width: 18px; height: 18px; }
+.nmm-image-frame .nmm-image-glyph {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: auto;
+  pointer-events: none;
+}
 .nmm-image-preview-controls svg { width: 16px; height: 16px; vertical-align: middle; }
 .nmm-image-preview-modal { width: min(96vw, 1100px); }
 .nmm-image-preview-viewport {
