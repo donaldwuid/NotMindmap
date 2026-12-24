@@ -421,7 +421,10 @@ class MindMapView extends FileView {
     this.focusLight = new NodeFocusLight(this.surface, this.stage, lightLayer);
     const owner = this.canvas.ownerDocument;
     this.registerDomEvent(owner, "visibilitychange", () => {
-      if (owner.visibilityState === "visible" && (this.nodeFocus || this.selectionFocus)) this.syncFocusLight();
+      if (owner.visibilityState === "visible" && (this.nodeFocus || this.selectionFocus)) {
+        this.syncFocusLight();
+        if (this.touchUI && this.nodeFocus) this.showNodeInViewport(this.nodeFocus.node, false);
+      }
       if (owner.visibilityState === "hidden") this.stopFocusSpeech();
     });
     this.registerDomEvent(this.focusLight.bitmap, "contextlost", () => this.traceMap("focus-canvas-lost"));
@@ -611,13 +614,17 @@ class MindMapView extends FileView {
       if (node) this.handleNodeKey(event, title, node);
     }, true);
     this.observer = new ResizeObserver(entries => {
-      this.updateViewportAfterResize(entries.some(entry => entry.target === this.canvas));
+      this.updateViewportAfterResize(entries.some(entry => entry.target === this.canvas || entry.target === this.focusBottomClearance));
       this.requestDraw();
     });
     this.observer.observe(this.tree);
     this.observer.observe(this.canvas);
     this.cardObserver = new ResizeObserver(() => this.requestDraw());
     if (this.touchUI) {
+      this.focusBottomClearance = this.canvas.createDiv({
+        cls: "nmm-focus-bottom-clearance", attr: { "aria-hidden": "true" },
+      });
+      this.observer.observe(this.focusBottomClearance);
       const viewport = this.canvas.ownerDocument.defaultView.visualViewport;
       const showEditor = () => {
         if (this.nodeFocus) return this.showNodeInViewport(this.nodeFocus.node, false);
@@ -2292,6 +2299,8 @@ class MindMapView extends FileView {
     const frame = this.viewportFrame(canvas);
     if (this.nodeFocus && this.touchUI) {
       const win = this.canvas.ownerDocument.defaultView;
+      const clearance = this.focusBottomClearance.getBoundingClientRect().height;
+      frame.bottom = Math.min(frame.bottom, win.innerHeight - clearance);
       for (const bar of this.canvas.ownerDocument.querySelectorAll(".mobile-navbar, .mobile-toolbar")) {
         const box = bar.getBoundingClientRect();
         const style = win.getComputedStyle(bar);

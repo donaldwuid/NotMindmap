@@ -1399,6 +1399,29 @@
           context.getImageData(centerX, centerY, 1, 1).data.every(channel => channel === 0),
           "The first phone-width focus entry should expose the theme at the lit node");
         nativeBar.remove();
+        const host = view.canvas.ownerDocument.body;
+        const hadNativeChrome = host.classList.contains("has-native-chrome");
+        const clearance = view.contentEl.style.getPropertyValue("--native-toolbar-clearance");
+        const navBottom = () => view.focusNavigation.getBoundingClientRect().bottom;
+        try {
+          host.classList.add("has-native-chrome");
+          const canvas = view.canvas.getBoundingClientRect();
+          const viewportBottom = view.viewportFrame(canvas).bottom;
+          const available = win.innerHeight - viewportBottom;
+          view.contentEl.style.setProperty("--native-toolbar-clearance", available + 54 + "px");
+          await until(() => Math.abs(navBottom() - (win.innerHeight - available - 54 - 12)) < 2,
+            "Focus did not avoid native navigation without a DOM bar");
+          view.contentEl.style.setProperty("--native-toolbar-clearance", available + 80 + "px");
+          await until(() => Math.abs(navBottom() - (win.innerHeight - available - 80 - 12)) < 2,
+            "Focus did not respond to a change in native navigation height");
+          view.contentEl.style.setProperty("--native-toolbar-clearance", "0px");
+          await until(() => Math.abs(navBottom() - (viewportBottom - 12)) < 2,
+            "Focus reserved space that was already outside the canvas");
+        } finally {
+          host.classList.toggle("has-native-chrome", hadNativeChrome);
+          if (clearance) view.contentEl.style.setProperty("--native-toolbar-clearance", clearance);
+          else view.contentEl.style.removeProperty("--native-toolbar-clearance");
+        }
         const focusControl = label => view.focusNavigation.querySelector('button[aria-label="' + label + '"]');
         const firstChild = focusControl("Right");
         check(firstChild.querySelector("svg") && within(firstChild, view.canvas) && within(focusControl("Exit Focus"), view.canvas),
