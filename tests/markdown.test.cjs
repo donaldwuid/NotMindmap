@@ -269,6 +269,17 @@ test("enumerate image embeds in source order and resize only the chosen image", 
 });
 
 
+test("replace and remove a selected image without changing adjacent embeds or block IDs", () => {
+  const source = "# Root\r\n\r\n- Show ![[Note]] and ![[first.png|Caption|120x80]] ^picture\r\n  ![Second|200](second.png)\r\n  - Child\r\n";
+  const doc = plain(source);
+  doc.replaceImage(doc.resolve("picture"), 1, "![replacement.png](replacement.png)");
+  const replaced = source.replace("![[first.png|Caption|120x80]]", "![Caption|120x80](replacement.png)");
+  assert.equal(doc.result(), replaced);
+  const changed = plain(replaced);
+  changed.replaceImage(changed.resolve("picture"), 2);
+  assert.equal(changed.result(), replaced.replace("  ![Second|200](second.png)\r\n", ""));
+});
+
 test("toggle tasks without changing list formatting, IDs, details, or children", () => {
   const source = "# Root\r\n\r\n+ [X] **Read** ^task\r\n  Detail.\r\n  - Child\r\n1) Pending\r\n";
   const doc = plain(source);

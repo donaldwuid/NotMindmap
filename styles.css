@@ -510,6 +510,53 @@
   vertical-align: middle;
 }
 .nmm-image-frame img { display: block; }
+.nmm-image-actions {
+  position: absolute;
+  inset: 3px 3px auto auto;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+.nmm-image-actions button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: var(--background-primary);
+}
+.nmm-image-actions svg,
+.nmm-image-preview-controls svg { width: 16px; height: 16px; vertical-align: middle; }
+.nmm-image-frame:is(:hover, :focus-within) .nmm-image-actions,
+.nmm-title:focus .nmm-image-actions,
+.nmm-touch .nmm-card.nmm-selected .nmm-image-actions,
+.nmm-touch .nmm-canvas:has(.nmm-focus-nav:not([hidden])) .nmm-card:not([inert]) .nmm-image-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.nmm-image-menu[inert], .nmm-mobile-overview .nmm-image-actions { display: none; }
+.nmm-image-preview-modal { width: min(96vw, 1100px); }
+.nmm-image-preview-viewport {
+  height: min(64vh, 720px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--background-secondary);
+  border-radius: 6px;
+  touch-action: pan-x pan-y;
+}
+.nmm-image-preview-viewport img {
+  display: block;
+  max-width: none;
+  margin-inline: auto;
+  user-select: none;
+  cursor: grab;
+}
+.nmm-image-preview-viewport img:active { cursor: grabbing; }
+.nmm-image-preview-controls {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+}
 .nmm-image-frame .nmm-image-handle {
   position: absolute;
   right: 2px;

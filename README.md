@@ -29,6 +29,7 @@ Along with smooth everyday mind map editing, here’s what stands out.
 - **Boundaries.** Group related nodes with labeled outlines that follow the map layout.
 
   ![Create a boundary, then edit and save its label](assets/features/boundaries.gif)
+- **Images.** Embed screenshots and diagrams in Markdown nodes, with in-place resizing, replacement, and a zoomable preview.
 - **Focus Reading.** Follow a moving spotlight through the document, one branch at a time, with visit history and offline read-aloud.
 
   ![Follow the spotlight through the document and return to a lit ancestor](assets/features/focus.gif)

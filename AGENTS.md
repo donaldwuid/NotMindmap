@@ -6,7 +6,7 @@ Keep this file focused on stable, distinctive product preferences. Record concre
 
 NotMindmap helps people understand and organize documents by working through their logical structure. The author uses it daily. Preserve the experience of manually arranging, reading, and revisiting ideas.
 
-Prioritize desktop and mobile experience and verification, then tables, summaries, labeled cross-links, Boundaries, Focus Reading, Focus Selection, node markers, and other features. Follow this order in the README. Keep feature descriptions short and centered on what each feature helps readers do. Put operating instructions in Usage or the in-app cheat sheet. Significant user-facing changes update the README in the same change.
+Prioritize desktop and mobile experience and verification, then tables, summaries, labeled cross-links, Boundaries, images, Focus Reading, Focus Selection, node markers, and other features. Follow this order in the README. Keep feature descriptions short and centered on what each feature helps readers do. Put operating instructions in Usage or the in-app cheat sheet. Significant user-facing changes update the README in the same change.
 
 ## Markdown is the source of truth
 

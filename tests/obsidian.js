@@ -1898,6 +1898,56 @@
       check(await read() === externalEdit, "Rendering rewrote the external edit");
     },
 
+    async "Preview, replace, and remove a single image among mixed embeds"() {
+      const path = prefix + "mixed image";
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHioAAAAASUVORK5CYII=", "base64");
+      const bytes = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength);
+      const first = await vault.createBinary(path + " first.png", bytes);
+      const second = await vault.createBinary(path + " second.png", bytes);
+      fixtures.push(first, second);
+      const embedded = await create("embedded text", "Embedded text.");
+      const source = "# Root ^root\n\n- ![[" + embedded.basename + "]] ![[" + first.path + "|40]] ^picture\n  ![[" + second.path + "|60]]\n";
+      const { view, read } = await open("mixed embeds", source);
+      const images = () => [...card(view, "picture").querySelectorAll(".nmm-image-frame")];
+      await until(() => images().length === 2 && images().every(frame => frame.querySelector(".nmm-image-menu")),
+        "Mixed embeds did not get two independent image controls");
+      await view.enterNodeFocus(view.doc.resolve("picture"));
+      await until(() => !view.cameraPan, "The presentation camera did not settle");
+      const before = view.captureView();
+      images()[0].querySelector(".nmm-image-preview-button").click();
+      const preview = await until(() => document.querySelector(".nmm-image-preview-modal"), "Focus blocked image preview");
+      const image = preview.querySelector("img");
+      await until(() => image.naturalWidth, "The preview did not load the image");
+      const width = image.getBoundingClientRect().width;
+      preview.querySelector('[aria-label="Zoom in"]').click();
+      check(image.getBoundingClientRect().width > width, "The preview did not zoom");
+      preview.querySelector(".modal-close-button, .modal-header-button").click();
+      check(view.pan.x === before.pan.x && view.pan.y === before.pan.y && view.zoom === before.zoom &&
+        await read() === source, "Preview changed the map or Markdown");
+      view.exitFocus();
+      images()[0].querySelector(".nmm-image-menu").click();
+      (await menuItem("Replace image")).click();
+      const search = await until(() => document.querySelector(".prompt input"), "The replacement picker did not open");
+      search.value = second.basename;
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      const choice = await until(() => [...document.querySelectorAll(".suggestion-item")]
+        .find(el => el.textContent === second.path), "The replacement image was missing");
+      choice.click();
+      await view.pending;
+      const embeds = () => view.doc.imageEmbeds(view.doc.resolve("picture")).slice(1);
+      check(embeds().length === 2 && embeds()[0].label.endsWith("|40") &&
+        app.metadataCache.getFirstLinkpathDest(decodeURIComponent(embeds()[0].target), view.file.path) === second &&
+        embeds()[1].text === "![[" + second.path + "|60]]",
+        "Replacing one image changed the other image or lost its width");
+      await until(() => images().length === 2 && images().every(frame => frame.querySelector(".nmm-image-menu")),
+        "The replaced images did not get new controls");
+      images()[1].querySelector(".nmm-image-menu").click();
+      (await menuItem("Remove image")).click();
+      await view.pending;
+      check(!(await read()).includes("|60]]") && (await read()).includes("|40") &&
+        vault.getFileByPath(second.path) === second, "Remove changed the wrong embed or removed the shared attachment");
+    },
+
     async "Switch views at the cursor and restore the folded map after editing Markdown"() {
       const source = "# Root\n\n- Intro\n- Branch\n  - Hidden\n- Target\n";
       const file = await create("view switch", source);

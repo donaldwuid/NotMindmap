@@ -988,17 +988,21 @@ class Document {
 
   imageEmbeds(node) {
     if (node.tableEnd || node.codeEnd || node.calloutEnd) return [];
-    const pattern = /`+[^\n]*?`+|\\[^\n]|!\[\[([^\]\n]+)\]\]|!\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))+\)/g;
+    const pattern = /`+[^\n]*?`+|\\[^\n]|!\[\[([^\]\n]+)\]\]|!\[([^\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g;
     const lines = [node.line, ...node.detail.map((_, index) => node.detailRange[0] + index)];
     return lines.flatMap(line => {
-      const start = line === node.line ? node.indent.length + node.marker.length + node.space.length : 0;
+      const indent = line === node.line ? node.indent.length + node.marker.length + node.space.length : 0;
       const text = line === node.line ? node.text : this.lines[line];
       return [...text.matchAll(pattern)].filter(match => match[1] !== undefined || match[2] !== undefined)
         .map(match => {
+          const wiki = match[1] !== undefined;
           const label = match[1] ?? match[2];
-          const prefix = match[1] === undefined ? 2 : 3;
-          const offset = this.offsets[line] + start + match.index + prefix;
-          return { offset, label };
+          const start = this.offsets[line] + indent + match.index;
+          const offset = start + (wiki ? 3 : 2);
+          const destination = match[3]?.trim();
+          const target = wiki ? label.split("|")[0] :
+            (/^<([^>]+)>/.exec(destination)?.[1] ?? destination.split(/\s+/)[0]);
+          return { line, start, offset, label, target, wiki, text: match[0] };
         });
     });
   }
@@ -1008,6 +1012,29 @@ class Document {
     if (!embed) throw new Error("The image has changed. Try again.");
     const label = embed.label.replace(/\|\d+(?:x\d+)?$/, "");
     this.replace(embed.offset, embed.offset + embed.label.length, label + "|" + width);
+  }
+
+  replaceImage(node, index, replacement = "") {
+    const embed = this.imageEmbeds(node)[index];
+    if (!embed) throw new Error("The image has changed. Try again.");
+    const end = embed.start + embed.text.length;
+    if (replacement) {
+      const size = /\|\d+(?:x\d+)?$/.exec(embed.label)?.[0] ?? "";
+      const caption = (embed.wiki ? embed.label.slice(embed.target.length + 1) : embed.label)
+        .replace(/(?:^|\|)\d+(?:x\d+)?$/, "");
+      if (replacement.startsWith("![[")) {
+        replacement = replacement.slice(0, -2) + (caption ? "|" + caption : "") + size + "]]";
+      } else {
+        replacement = replacement.replace(/^!\[[^\]]*\]/, () => "![" + caption + size + "]");
+      }
+    } else if (embed.line === node.line && node.text.trim() === embed.text) {
+      // An empty heading or list item would no longer represent this node.
+      replacement = "New node";
+    } else if (embed.line !== node.line && this.lines[embed.line].trim() === embed.text) {
+      this.replace(this.offsets[embed.line], this.offsets[embed.line + 1] ?? this.source.length, "");
+      return;
+    }
+    this.replace(embed.start, end, replacement);
   }
 
   headingEnd(node) {

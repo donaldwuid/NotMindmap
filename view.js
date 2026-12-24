@@ -474,7 +474,7 @@ class MindMapView extends FileView {
       const card = event.target.closest(".nmm-card");
       const current = card === this.cards.get(this.nodeFocus.node);
       if (current && event.target.closest(".nmm-table-size")) return;
-      if ((current || this.focusAncestorCards.has(card)) && event.target.closest("a[href], a.internal-link")) return;
+      if ((current || this.focusAncestorCards.has(card)) && event.target.closest("a[href], a.internal-link, .nmm-image-preview-button")) return;
       event.preventDefault();
       event.stopPropagation();
       if (card) this.visitFocusNode(this.focusAncestorCards.get(card));
@@ -494,8 +494,8 @@ class MindMapView extends FileView {
           this.exitFocus();
         } else if (!event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey &&
             !event.target.closest("input, textarea, [contenteditable]")) {
-          const tableSize = event.target.closest(".nmm-table-size");
-          if (tableSize && (event.key === "Enter" || (event.key === " " && !event.shiftKey))) return;
+          const readingButton = event.target.closest(".nmm-table-size, .nmm-image-preview-button");
+          if (readingButton && (event.key === "Enter" || (event.key === " " && !event.shiftKey))) return;
           if (event.key === "Enter" && this.tree.contains(event.target) &&
               event.target.closest("a[href], a.internal-link")) return;
           const direction = FOCUS_KEYS[event.key.toLowerCase()];
@@ -2116,7 +2116,7 @@ class MindMapView extends FileView {
     for (const card of this.cards.values()) {
       const ancestor = this.focusAncestorCards.has(card);
       card.inert = Boolean(active && card !== active && !ancestor);
-      for (const control of card.querySelectorAll(".nmm-node-actions, .nmm-table-grip, .nmm-image-handle, .nmm-sort, .nmm-table-tools")) {
+      for (const control of card.querySelectorAll(".nmm-node-actions, .nmm-table-grip, .nmm-image-handle, .nmm-image-menu, .nmm-sort, .nmm-table-tools")) {
         control.inert = Boolean(active);
       }
       for (const button of card.querySelectorAll(".nmm-table-size")) {
@@ -2948,10 +2948,8 @@ class MindMapView extends FileView {
       this.focusTextReady.set(rendered, ready);
       void ready.then(() => {
         this.focusTextReady.delete(rendered);
-        if (this.doc !== doc || !rendered.isConnected || !embeds.length) return;
-        const images = [...rendered.querySelectorAll("img")];
-        if (images.length !== embeds.length) return;
-        images.forEach((img, index) => this.addImageResizeHandle(img, index, doc, node));
+        if (this.doc !== doc || !rendered.isConnected) return;
+        this.renderImageControls(rendered, embeds, doc, node);
       });
     }
     title.addEventListener("pointerdown", event => {
@@ -2970,7 +2968,7 @@ class MindMapView extends FileView {
       }
     });
     title.addEventListener("dblclick", event => {
-      if (event.target.closest("a, input, textarea, .nmm-image-handle") || this.touchMode || this.arrowOrigin) return;
+      if (event.target.closest("a, input, textarea, .nmm-image-frame button") || this.touchMode || this.arrowOrigin) return;
       const caret = title.ownerDocument.caretRangeFromPoint?.(event.clientX, event.clientY);
       // Plain titles share their offsets with the textarea. Markdown markup can change them.
       const offset = !node.detail.length && rendered.textContent === node.text &&
@@ -3114,14 +3112,64 @@ class MindMapView extends FileView {
     picker.open();
   }
 
-  addImageResizeHandle(image, index, doc, node) {
+  renderImageControls(rendered, embeds, doc, node) {
+    const { metadataCache, vault } = this.app;
+    const sourcePath = this.file.path;
+    const urlKey = (url, preserveQuery = true) => {
+      try {
+        const parsed = new URL(url, rendered.ownerDocument.baseURI);
+        if (!preserveQuery) parsed.search = "";
+        parsed.hash = "";
+        return parsed.href;
+      } catch {
+        return "";
+      }
+    };
+    const resources = new Map();
+    embeds.forEach(({ target }, index) => {
+      const external = /^https?:\/\//i.test(target);
+      const path = external ? "" : parseLinktext(target.replace(/(?:%[\da-f]{2})+/gi, value => {
+        try { return decodeURIComponent(value); } catch { return value; }
+      })).path;
+      const file = !external && metadataCache.getFirstLinkpathDest(path, sourcePath);
+      const key = external ? urlKey(target) : file ? urlKey(vault.getResourcePath(file), false) : "";
+      if (!key) return;
+      const indices = resources.get(key) ?? [];
+      indices.push(index);
+      resources.set(key, indices);
+    });
+    for (const image of rendered.querySelectorAll("img")) {
+      if (image.closest(".markdown-embed")) continue;
+      const source = image.currentSrc || image.src;
+      const external = /^https?:\/\//i.test(source);
+      const index = resources.get(urlKey(source, external))?.shift();
+      this.addImageControls(image, index, doc, node);
+    }
+  }
+
+  addImageControls(image, index, doc, node) {
     const frame = image.ownerDocument.createElement("span");
     frame.className = "nmm-image-frame";
     image.before(frame);
     frame.append(image);
+    const actions = frame.createSpan("nmm-image-actions");
+    const preview = this.toolbarIcon(actions, "maximize-2", "Preview image", () => this.showImagePreview(image));
+    preview.classList.add("nmm-image-preview-button");
+    preview.setAttribute("aria-haspopup", "dialog");
+    if (index === undefined) return;
+    const options = this.toolbarIcon(actions, "ellipsis", "Image options", () => {
+      const menu = new Menu();
+      menu.addItem(item => item.setTitle("Replace image").setIcon("image").onClick(() => this.pickReplacementImage(doc, node, index)));
+      menu.addItem(item => item.setTitle("Remove image").setIcon("trash-2").onClick(() => this.changeImage(doc, node, index)));
+      this.showMenuAtButton(menu, options);
+    });
+    options.classList.add("nmm-image-menu");
+    options.setAttribute("aria-haspopup", "menu");
+    options.inert = Boolean(this.nodeFocus);
     const handle = frame.createEl("button", { cls: "nmm-image-handle", attr: {
       type: "button", title: "Drag to resize image", "aria-label": "Drag to resize image", tabindex: "-1",
     } });
+    handle.inert = Boolean(this.nodeFocus);
     handle.addEventListener("dragstart", event => event.preventDefault());
     handle.addEventListener("pointerdown", event => {
       if (event.button !== 0 || this.arrowOrigin) return;
@@ -3165,6 +3213,92 @@ class MindMapView extends FileView {
       handle.addEventListener("pointerup", finish);
       handle.addEventListener("lostpointercapture", finish);
     });
+  }
+
+  changeImage(doc, node, index, replacement) {
+    if (this.nodeFocus || this.doc !== doc) return;
+    return this.mutate(updated => updated.replaceImage(this.nodeIn(updated, doc, node), index, replacement), node);
+  }
+
+  pickReplacementImage(doc, node, index) {
+    const sourcePath = this.file.path;
+    const { vault, fileManager } = this.app;
+    const files = vault.getFiles().filter(file => /^(avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i.test(file.extension));
+    const choose = file => this.changeImage(doc, node, index, "!" + fileManager.generateMarkdownLink(file, sourcePath));
+    const picker = new class extends SuggestModal {
+      getSuggestions(query) {
+        const term = query.trim().toLowerCase();
+        return files.filter(file => file.path.toLowerCase().includes(term)).slice(0, 80);
+      }
+      renderSuggestion(file, element) { element.setText(file.path); }
+      onChooseSuggestion(file) { void choose(file); }
+    }(this.app);
+    picker.setPlaceholder("Find a replacement image in this vault");
+    picker.open();
+  }
+
+  showImagePreview(source) {
+    if (!source.src) return;
+    const modal = new Modal(this.app);
+    modal.setTitle("Image preview");
+    modal.modalEl.classList.add("nmm-image-preview-modal");
+    const viewport = modal.contentEl.createDiv("nmm-image-preview-viewport");
+    const image = viewport.createEl("img", { attr: { src: source.currentSrc || source.src, alt: source.alt, draggable: "false" } });
+    const controls = modal.contentEl.createDiv("nmm-image-preview-controls");
+    let scale = 1;
+    const fitWidth = () => Math.min(image.naturalWidth, viewport.clientWidth,
+      image.naturalWidth * viewport.clientHeight / image.naturalHeight);
+    const resize = () => {
+      if (image.naturalWidth) image.style.width = fitWidth() * scale + "px";
+    };
+    const zoom = (value, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) => {
+      const before = image.getBoundingClientRect();
+      const frame = viewport.getBoundingClientRect();
+      if (!before.width || !before.height) return;
+      const pointX = (frame.left + x - before.left) / before.width;
+      const pointY = (frame.top + y - before.top) / before.height;
+      scale = Math.max(1, Math.min(12, value));
+      resize();
+      const after = image.getBoundingClientRect();
+      viewport.scrollLeft += after.left + pointX * after.width - frame.left - x;
+      viewport.scrollTop += after.top + pointY * after.height - frame.top - y;
+    };
+    this.toolbarIcon(controls, "minus", "Zoom out", () => zoom(scale / 1.4));
+    this.button(controls, "Fit", () => zoom(1), "Fit image");
+    this.toolbarIcon(controls, "plus", "Zoom in", () => zoom(scale * 1.4));
+    viewport.addEventListener("wheel", event => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      const rect = viewport.getBoundingClientRect();
+      zoom(scale * Math.exp(-event.deltaY / 120), event.clientX - rect.left, event.clientY - rect.top);
+    }, { passive: false });
+    viewport.addEventListener("pointerdown", event => {
+      if (event.pointerType !== "mouse" || event.button !== 0 || event.target !== image) return;
+      viewport.setPointerCapture(event.pointerId);
+    });
+    viewport.addEventListener("pointermove", event => {
+      if (!viewport.hasPointerCapture(event.pointerId)) return;
+      viewport.scrollLeft -= event.movementX;
+      viewport.scrollTop -= event.movementY;
+    });
+    let pinch;
+    viewport.addEventListener("touchmove", event => {
+      if (event.touches.length !== 2) return;
+      event.preventDefault();
+      const [a, b] = event.touches;
+      const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      const rect = viewport.getBoundingClientRect();
+      if (pinch && distance) zoom(scale * distance / pinch,
+        (a.clientX + b.clientX) / 2 - rect.left, (a.clientY + b.clientY) / 2 - rect.top);
+      pinch = distance;
+    }, { passive: false });
+    for (const type of ["touchend", "touchcancel"]) viewport.addEventListener(type, () => { pinch = undefined; });
+    const observer = new ResizeObserver(resize);
+    modal.onClose = () => observer.disconnect();
+    modal.open();
+    observer.observe(viewport);
+    image.addEventListener("load", resize);
+    resize();
   }
 
   dropAt(x, y) {
