@@ -1911,9 +1911,24 @@
       const images = () => [...card(view, "picture").querySelectorAll(".nmm-image-frame")];
       await until(() => images().length === 2 && images().every(frame => frame.querySelector(".nmm-image-menu")),
         "Mixed embeds did not get two independent image controls");
+      const imageControls = () => images().map(frame => Boolean(frame.querySelector(".nmm-image-actions").getClientRects().length));
+      const clickImage = index => images()[index].querySelector("img").click();
+      card(view, "picture").querySelector(".nmm-title").click();
+      check(imageControls().every(visible => !visible), "Selecting the node revealed image controls");
+      clickImage(0);
+      check(imageControls().join() === "true,false" &&
+        images()[0].querySelector(".nmm-image-preview-button svg") &&
+        images()[0].querySelector(".nmm-image-handle svg"), "The clicked image did not show its preview and resize icons");
+      clickImage(1);
+      check(imageControls().join() === "false,true", "Clicking the second image left controls on the first image");
+      card(view, "picture").querySelector(".nmm-title").click();
+      check(imageControls().every(visible => !visible), "Clicking the node did not dismiss image controls");
       await view.enterNodeFocus(view.doc.resolve("picture"));
       await until(() => !view.cameraPan, "The presentation camera did not settle");
       const before = view.captureView();
+      clickImage(0);
+      check(imageControls().join() === "true,false" &&
+        !images()[0].querySelector(".nmm-image-handle").getClientRects().length, "Focus did not limit the selected image to preview");
       images()[0].querySelector(".nmm-image-preview-button").click();
       const preview = await until(() => document.querySelector(".nmm-image-preview-modal"), "Focus blocked image preview");
       const image = preview.querySelector("img");
@@ -1925,6 +1940,7 @@
       check(view.pan.x === before.pan.x && view.pan.y === before.pan.y && view.zoom === before.zoom &&
         await read() === source, "Preview changed the map or Markdown");
       view.exitFocus();
+      clickImage(0);
       images()[0].querySelector(".nmm-image-menu").click();
       (await menuItem("Replace image")).click();
       const search = await until(() => document.querySelector(".prompt input"), "The replacement picker did not open");
@@ -1941,6 +1957,7 @@
         "Replacing one image changed the other image or lost its width");
       await until(() => images().length === 2 && images().every(frame => frame.querySelector(".nmm-image-menu")),
         "The replaced images did not get new controls");
+      clickImage(1);
       images()[1].querySelector(".nmm-image-menu").click();
       (await menuItem("Remove image")).click();
       await view.pending;

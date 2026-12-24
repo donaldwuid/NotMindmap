@@ -470,11 +470,21 @@ class MindMapView extends FileView {
     this.stage.append(this.arrowHandles);
     this.focusRelations = [this.svg, this.boundaryBorders, this.boundaryLabels, this.arrowOverlay, this.arrowLabels, this.arrowHandles];
     this.canvas.addEventListener("click", event => {
-      if (!this.nodeFocus || !this.tree.contains(event.target)) return;
       const card = event.target.closest(".nmm-card");
-      const current = card === this.cards.get(this.nodeFocus.node);
+      const current = this.nodeFocus && card === this.cards.get(this.nodeFocus.node);
+      const lit = this.nodeFocus && (current || this.focusAncestorCards.has(card));
+      const image = event.target.closest(".nmm-image-frame > img");
+      const imageControl = event.target.closest(".nmm-image-actions button, .nmm-image-handle");
+      if (!imageControl) {
+        const frame = image?.parentElement;
+        const canSelect = frame && card && (this.nodeFocus ? lit :
+          !this.touchMode && !this.arrowOrigin && !this.boundaryDraft &&
+          !event.shiftKey && !event.ctrlKey && !event.metaKey);
+        this.selectImageFrame(canSelect ? frame : null);
+      }
+      if (!this.nodeFocus || !this.tree.contains(event.target)) return;
       if (current && event.target.closest(".nmm-table-size")) return;
-      if ((current || this.focusAncestorCards.has(card)) && event.target.closest("a[href], a.internal-link, .nmm-image-preview-button")) return;
+      if (lit && (image || event.target.closest("a[href], a.internal-link, .nmm-image-preview-button"))) return;
       event.preventDefault();
       event.stopPropagation();
       if (card) this.visitFocusNode(this.focusAncestorCards.get(card));
@@ -985,7 +995,7 @@ class MindMapView extends FileView {
     if (gesture.dragged || this.nodeFocus) return;
     const text = gesture.target.closest(".nmm-node-text");
     if (text && !this.touchMode && !this.boundaryDraft && !this.arrowOrigin &&
-        !gesture.target.closest("a, .nmm-image-handle")) {
+        !gesture.target.closest("a, .nmm-image-frame")) {
       const now = performance.now();
       if (lastTap?.text === text && now - lastTap.time <= DOUBLE_TAP_MS &&
           Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) <= 24) {
@@ -2104,6 +2114,7 @@ class MindMapView extends FileView {
   }
 
   setFocusCard(active) {
+    this.selectImageFrame(null);
     this.focusAncestorCards = new Map();
     if (active) {
       for (const node of this.focusAncestors()) {
@@ -2968,7 +2979,7 @@ class MindMapView extends FileView {
       }
     });
     title.addEventListener("dblclick", event => {
-      if (event.target.closest("a, input, textarea, .nmm-image-frame button") || this.touchMode || this.arrowOrigin) return;
+      if (event.target.closest("a, input, textarea, .nmm-image-frame") || this.touchMode || this.arrowOrigin) return;
       const caret = title.ownerDocument.caretRangeFromPoint?.(event.clientX, event.clientY);
       // Plain titles share their offsets with the textarea. Markdown markup can change them.
       const offset = !node.detail.length && rendered.textContent === node.text &&
@@ -3147,13 +3158,20 @@ class MindMapView extends FileView {
     }
   }
 
+  selectImageFrame(frame) {
+    const previous = this.tree.querySelector(".nmm-image-selected");
+    if (frame === previous) return;
+    previous?.classList.remove("nmm-image-selected");
+    frame?.classList.add("nmm-image-selected");
+  }
+
   addImageControls(image, index, doc, node) {
     const frame = image.ownerDocument.createElement("span");
     frame.className = "nmm-image-frame";
     image.before(frame);
     frame.append(image);
     const actions = frame.createSpan("nmm-image-actions");
-    const preview = this.toolbarIcon(actions, "maximize-2", "Preview image", () => this.showImagePreview(image));
+    const preview = this.toolbarIcon(actions, "eye", "Preview image", () => this.showImagePreview(image));
     preview.classList.add("nmm-image-preview-button");
     preview.setAttribute("aria-haspopup", "dialog");
     if (index === undefined) return;
@@ -3169,6 +3187,7 @@ class MindMapView extends FileView {
     const handle = frame.createEl("button", { cls: "nmm-image-handle", attr: {
       type: "button", title: "Drag to resize image", "aria-label": "Drag to resize image", tabindex: "-1",
     } });
+    setIcon(handle, "move-diagonal-2");
     handle.inert = Boolean(this.nodeFocus);
     handle.addEventListener("dragstart", event => event.preventDefault());
     handle.addEventListener("pointerdown", event => {
