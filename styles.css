@@ -789,6 +789,7 @@
   border-spacing: 0;
   color: var(--text-normal);
 }
+.nmm .nmm-table.nmm-table-measure-width { min-width: 0; }
 .nmm .nmm-table :is(th, td) {
   border: 0;
   border-inline-end: 1px solid var(--background-modifier-border);

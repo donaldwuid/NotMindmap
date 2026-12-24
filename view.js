@@ -4681,9 +4681,17 @@ class MindMapView extends FileView {
         ? this.contentEl.clientWidth * parseFloat(style.getPropertyValue("--nmm-table-mobile-width")) / 100
         : Infinity;
       const defaultWidth = Math.min(viewportWidth, parseFloat(style.getPropertyValue("--nmm-table-default-width")));
-      const availableWidth = defaultWidth - (card.offsetWidth - scroll.clientWidth);
+      const availableWidth = defaultWidth - (card.offsetWidth - scroll.offsetWidth);
+      // The table fills its scrollport for display. Measure without that minimum
+      // so widening the card cannot change whether the table qualifies to fit.
+      let contentWidth = grid.offsetWidth;
+      if (contentWidth <= scroll.clientWidth) {
+        grid.classList.add("nmm-table-measure-width");
+        contentWidth = grid.offsetWidth;
+        grid.classList.remove("nmm-table-measure-width");
+      }
       wrapper.classList.toggle("nmm-table-fit-width",
-        availableWidth + 1 >= grid.offsetWidth * fitRatio);
+        contentWidth > availableWidth && contentWidth * fitRatio <= availableWidth + 1);
 
       const canWiden = card.offsetWidth + 1 < viewportWidth;
       const needsWidth = canWiden && scroll.clientWidth < scroll.scrollWidth * fitRatio;

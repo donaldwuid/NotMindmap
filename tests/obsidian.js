@@ -2409,6 +2409,20 @@
       }
     },
 
+    async "Keep a narrow table under a long node title from widening and shrinking"() {
+      const text = "A long node title above a narrow table ".repeat(4).trim();
+      const { view } = await open("stable narrow table", "# Root\n\n- " + text + "\n\n  | A | B |\n  | --- | --- |\n  | C | D |\n");
+      const scroll = view.canvas.querySelector(".nmm-table-scroll");
+      const grid = scroll.querySelector("table");
+      const tableCard = scroll.closest(".nmm-card");
+      await until(() => tableCard.querySelector(".nmm-node-text")?.textContent.includes(text), "The long title did not render");
+      for (let frame = 0; frame < 8; frame++) {
+        await new Promise(requestAnimationFrame);
+        check(tableCard.offsetWidth === 550 && grid.offsetWidth === scroll.clientWidth,
+          "The narrow table changed the card width even though it already fit");
+      }
+    },
+
     async "Fit a four-column table with a long horizontal scrollbar thumb"() {
       const { view } = await open("fit wide table", "# Root\n\n| One | Two | Three | Four |\n| --- | --- | --- | --- |\n| A | B | C | D |\n");
       const scroll = view.canvas.querySelector(".nmm-table-scroll");
