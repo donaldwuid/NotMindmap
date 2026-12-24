@@ -3159,6 +3159,7 @@ class MindMapView extends FileView {
   }
 
   selectImageFrame(frame) {
+    this.resizedImageSelection = null;
     const previous = this.tree.querySelector(".nmm-image-selected");
     if (frame === previous) return;
     previous?.classList.remove("nmm-image-selected");
@@ -3182,6 +3183,10 @@ class MindMapView extends FileView {
     preview.classList.add("nmm-image-preview-button");
     preview.setAttribute("aria-haspopup", "dialog");
     if (index === undefined) return;
+    const selection = this.resizedImageSelection;
+    if (selection?.source === doc.source && selection.line === node.line && selection.index === index) {
+      this.selectImageFrame(frame);
+    }
     const options = this.toolbarIcon(actions, "ellipsis", "Image options", () => {
       const menu = new Menu();
       menu.addItem(item => item.setTitle("Replace image").setIcon("image").onClick(() => this.pickReplacementImage(doc, node, index)));
@@ -3234,7 +3239,20 @@ class MindMapView extends FileView {
         else image.setAttribute("style", initialStyle);
         this.requestDraw();
         if (next.type === "pointerup" && moved && width !== Math.round(original)) {
-          void this.mutate(updated => updated.resizeImage(this.nodeIn(updated, doc, node), index, width));
+          let selection;
+          void this.mutate(updated => {
+            const current = this.nodeIn(updated, doc, node);
+            updated.resizeImage(current, index, width);
+            if (this.tree.contains(frame) && frame.classList.contains("nmm-image-selected")) {
+              selection = { source: updated.result(), line: current.line, index };
+              this.resizedImageSelection = selection;
+            }
+          }).then(async () => {
+            if (!selection || this.resizedImageSelection !== selection) return;
+            const rendered = this.cards.get(this.resolveNode(selection.line))?.querySelector(".nmm-node-text");
+            await this.focusTextReady.get(rendered);
+            if (this.resizedImageSelection === selection) this.resizedImageSelection = null;
+          });
         }
       };
       handle.addEventListener("pointermove", move);

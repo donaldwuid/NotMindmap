@@ -1956,6 +1956,24 @@
         await read() === source, "Preview changed the map or Markdown");
       view.exitFocus();
       clickImage(0);
+      const resize = async (target, delta) => {
+        const grip = target.querySelector(".nmm-image-handle");
+        const [x, y] = center(grip);
+        grip.setPointerCapture = () => {};
+        for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+          grip.dispatchEvent(new PointerEvent(type, {
+            button: 0, pointerId: 19, clientX: x + (type === "pointerdown" ? 0 : delta * view.zoom),
+            clientY: y, bubbles: true, cancelable: true,
+          }));
+        }
+        await view.pending;
+        await until(() => !target.isConnected && images().length === 2, "Resizing did not render new image controls");
+        check(imageControls().join() === "true,false", "Resizing did not keep the same image selected");
+      };
+      await resize(images()[0], 12);
+      check((await read()).includes(first.path + "|52]]"), "First drag did not save the new size");
+      await resize(images()[0], -12);
+      check(await read() === source, "Second drag did not restore the original size");
       images()[0].querySelector(".nmm-image-menu").click();
       (await menuItem("Replace image")).click();
       const search = await until(() => document.querySelector(".prompt input"), "The replacement picker did not open");
