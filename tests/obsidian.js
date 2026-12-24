@@ -1928,6 +1928,12 @@
           Math.abs(glyph.top + glyph.bottom - box.top - box.bottom) < 1,
           button.title + " icon is not centered inside the button");
       }
+      const frame = images()[0];
+      const picture = frame.querySelector("img").getBoundingClientRect();
+      const handle = frame.querySelector(".nmm-image-handle").getBoundingClientRect();
+      const inset = 2 * view.zoom;
+      check(Math.abs(picture.right - handle.right - inset) < 1 &&
+        Math.abs(picture.bottom - handle.bottom - inset) < 1, "Image resize handle is not anchored to the bottom-right corner");
       clickImage(1);
       check(imageControls().join() === "false,true", "Clicking the second image left controls on the first image");
       card(view, "picture").querySelector(".nmm-title").click();

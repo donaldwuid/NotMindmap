@@ -515,8 +515,8 @@
   display: flex;
   gap: 2px;
 }
+.nmm-image-actions > button { position: relative; }
 .nmm-image-frame :is(.nmm-image-actions button, .nmm-image-handle) {
-  position: relative;
   display: block;
   box-sizing: border-box;
   flex: none;
