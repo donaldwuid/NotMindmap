@@ -41,7 +41,7 @@ Along with smooth everyday mind map editing, here’s what stands out.
 
   ![Add a node marker, replace it from the corner icon, and track progress](assets/features/markers.gif)
 - **Tasks, Callouts, and code blocks.** Edit native Obsidian content directly in the map.
-- **Reference previews.** Read linked notes and passages alongside the map.
+- **Reference previews.** Read linked notes and passages alongside the map, then jump directly to their nodes or open the source note.
 
   ![Reference previews demo](assets/features/reference-preview.gif)
 

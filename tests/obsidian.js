@@ -2757,6 +2757,48 @@
       check(tab.view.getViewType() === "markdown" && pane.hidden, "The reference pane stayed open after leaving the mind map");
     },
 
+    async "Navigate to the previewed node or open its source note"() {
+      const reference = await create("preview destination", "# Root\n\n## First\n\nA passage. ^proof\n\n## Second\n\nAnother passage.\n");
+      await until(() => app.metadataCache.getFileCache(reference)?.blocks?.proof, "Reference destination was not indexed");
+      const { view } = await open("preview navigation", "# Source\n");
+      const panel = view.reference.panel;
+      const actions = () => [...panel.querySelectorAll(".nmm-reference-actions button")];
+      const original = new Set(workspace.getLeavesOfType("notmindmap"));
+      try {
+        await view.reference.showReference(reference, "#Missing");
+        let [locate, openNote] = actions();
+        check(actions().map(button => button.getAttribute("aria-label")).join(",") === "Go to node,Open note,Close preview" &&
+          actions().every(button => button.querySelector("svg")) && locate.disabled && !openNote.disabled,
+          "Preview actions were misordered or a missing reference was still navigable");
+        panel.querySelector(".nmm-reference-toc button:last-child").click();
+        check(!locate.disabled, "Choosing a valid heading did not enable Go to node");
+        const openLinkText = workspace.openLinkText;
+        try {
+          let opened;
+          workspace.openLinkText = (...args) => { opened = args; return Promise.resolve(); };
+          openNote.click();
+          check(opened?.[0] === reference.path + "#Second" && opened[2] === true,
+            "Open note did not use the selected heading in a new tab");
+        } finally {
+          workspace.openLinkText = openLinkText;
+        }
+        locate.click();
+        const destination = await until(() => workspace.getLeavesOfType("notmindmap")
+          .find(leaf => leaf.view.file === reference && [...leaf.view.selected].some(node => node.text === "Second")),
+          "Go to node did not select the heading shown in preview");
+        await view.reference.showReference(reference, "#^proof");
+        actions()[0].click();
+        await until(() => destination.view.selected.has(destination.view.doc.resolve("proof")), "The exact block was not selected");
+        check(workspace.getLeavesOfType("notmindmap").filter(leaf => leaf.view.file === reference).length === 1,
+          "Go to node duplicated an existing mind map");
+        await view.reference.showReference(reference, "");
+        actions()[0].click();
+        await until(() => destination.view.selected.has(destination.view.doc.roots[0]), "The note root was not selected");
+      } finally {
+        for (const leaf of workspace.getLeavesOfType("notmindmap")) if (!original.has(leaf)) leaf.detach();
+      }
+    },
+
     async "Collapse all remembers every nested branch and Expand all restores the map"() {
       const source = [
         "---", "mindmap-arrows:", '  - "branch -> leaf"',

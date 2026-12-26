@@ -262,9 +262,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+  flex: none;
   margin-block-end: var(--size-4-2);
 }
-.nmm-reference-bar button { padding: 0 8px; }
+.nmm-reference-actions { display: flex; align-items: center; gap: 3px; flex: none; }
+.nmm-reference-actions button { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; }
+.nmm-reference-actions button:last-child { margin-inline-start: 4px; }
+.nmm-reference-actions svg { width: 16px; height: 16px; pointer-events: none; }
+.nmm-touch .nmm-reference-actions button { min-width: 44px; min-height: 44px; }
 .nmm-reference-label {
   color: var(--text-accent);
   font-size: var(--font-ui-small);

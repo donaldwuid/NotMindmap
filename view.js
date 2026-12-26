@@ -144,9 +144,10 @@ function preloadSystemVoices() {
 }
 
 class MindMapView extends FileView {
-  constructor(leaf, diagnostics) {
+  constructor(leaf, diagnostics, goToReference) {
     super(leaf);
     this.diagnostics = diagnostics;
+    this.goToReference = goToReference;
     this.navigation = true;
     this.markerId = "nmm-arrow-" + nextView++;
     this.collapsed = new Set();
@@ -338,7 +339,7 @@ class MindMapView extends FileView {
     const layout = this.contentEl.createDiv("nmm-map-layout");
     this.canvas = layout.createDiv({ cls: "nmm-canvas", attr: { "data-ignore-swipe": "true" } });
     const reference = layout.createEl("aside", { cls: "nmm-reference", attr: { hidden: true, "aria-label": "NotMindmap Side Panel" } });
-    this.reference = this.addChild(new ReferencePreview(this.app, reference));
+    this.reference = this.addChild(new ReferencePreview(this.app, reference, (file, line) => this.goToReference(file, line, this.leaf)));
     const dismissReference = event => {
       if (reference.contains(event.target)) return;
       const link = event.target.closest("a.internal-link");
@@ -816,9 +817,22 @@ class MindMapView extends FileView {
     }
   }
 
+  nodeAtLine(line) {
+    return this.doc.nodes.findLast(node => node.line <= line);
+  }
+
+  revealReference(line) {
+    if (!this.doc) return;
+    const node = line === undefined ? this.doc.roots[0] : this.nodeAtLine(line);
+    if (!node) return;
+    this.closeReference();
+    if (this.nodeFocus) this.visitFocusNode(node);
+    else this.revealNode(node, true);
+  }
+
   returnFromMarkdown(saved, line) {
     if (!this.doc) return;
-    const atCursor = () => Number.isInteger(line) && this.doc.nodes.findLast(node => node.line <= line);
+    const atCursor = () => Number.isInteger(line) && this.nodeAtLine(line);
     if (!saved) {
       const hasHeadings = this.doc.nodes.some(node => node.heading);
       this.collapsed = new Set(this.foldableNodes().filter(node => {
@@ -5642,10 +5656,11 @@ function route(a, b) {
 }
 
 class ReferencePreview extends Component {
-  constructor(app, panel) {
+  constructor(app, panel, goToNode) {
     super();
     this.app = app;
     this.panel = panel;
+    this.goToNode = goToNode;
     this.headerSize = 30;
   }
 
@@ -5667,19 +5682,23 @@ class ReferencePreview extends Component {
     const header = panel.createDiv("nmm-reference-header");
     const bar = header.createDiv("nmm-reference-bar");
     bar.createDiv({ cls: "nmm-reference-label", text: "Reference preview" });
-    const close = bar.createEl("button", { attr: {
-      type: "button", title: "Close preview", "aria-label": "Close preview",
-    } });
-    setIcon(close, "x");
-    close.addEventListener("click", () => this.close());
+    const actions = bar.createDiv("nmm-reference-actions");
+    const action = (icon, label, run) => {
+      const button = actions.createEl("button", { attr: { type: "button", title: label, "aria-label": label } });
+      setIcon(button, icon);
+      button.addEventListener("click", run);
+      return button;
+    };
+    let currentSubpath = subpath;
+    let currentLine;
+    const locate = action("locate-fixed", "Go to node", () => void this.goToNode(file, currentLine));
+    locate.disabled = true;
+    action("file-text", "Open note", () =>
+      void this.app.workspace.openLinkText(file.path + (currentSubpath || ""), file.path, true));
+    action("x", "Close preview", () => this.close());
     const outline = header.createDiv("nmm-reference-outline");
     const title = outline.createDiv("nmm-reference-title");
     title.createEl("strong", { text: file.basename });
-    const open = title.createEl("button", { text: "Open note", attr: { type: "button" } });
-    let currentSubpath = subpath;
-    open.addEventListener("click", () => {
-      void this.app.workspace.openLinkText(file.path + (currentSubpath || ""), file.path, true);
-    });
     const divider = panel.createDiv("nmm-reference-divider");
     this.bindSplit(divider, {
       label: "Preview split", min: 15, max: 85, value: this.headerSize,
@@ -5694,6 +5713,8 @@ class ReferencePreview extends Component {
     if (this.request !== request) return;
     const cache = this.app.metadataCache.getFileCache(file);
     const range = subpath && cache ? resolveSubpath(cache, subpath) : null;
+    currentLine = range?.start.line;
+    locate.disabled = Boolean(subpath && !range);
     const headings = cache?.headings || [];
     const entries = [];
     const render = async (start, end, active, missing = false) => {
@@ -5720,6 +5741,8 @@ class ReferencePreview extends Component {
         entries.push(button);
         button.addEventListener("click", () => {
           currentSubpath = "#" + heading.heading;
+          currentLine = heading.position.start.line;
+          locate.disabled = false;
           const next = headings.find((item, position) => position > index && item.level <= heading.level);
           void render(heading.position.start.offset, next?.position.start.offset, index)
             .catch(error => new Notice("NotMindmap · " + (error?.message || String(error))));
@@ -5804,7 +5827,8 @@ module.exports = class NotMindmap extends Plugin {
     addIcon("nmm-add-sibling", '<g transform="rotate(90 50 50) scale(4)" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="9" width="5" height="6" rx="1"/><rect x="17.5" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-3-3 3 3-3 3"/></g>');
     addIcon("nmm-add-above", '<g transform="rotate(-90 50 50) scale(4)" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="9" width="5" height="6" rx="1"/><rect x="17.5" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-3-3 3 3-3 3"/></g>');
     this.diagnostics = installDiagnostics(this);
-    this.registerView(VIEW, leaf => new MindMapView(leaf, this.diagnostics));
+    this.registerView(VIEW, leaf => new MindMapView(leaf, this.diagnostics,
+      (file, line, source) => this.goToReference(file, line, source)));
     this.app.workspace.onLayoutReady(() => this.app.workspace.detachLeavesOfType(REFERENCE_VIEW));
     this.addCommand({
       id: "open-mind-map",
@@ -5834,6 +5858,18 @@ module.exports = class NotMindmap extends Plugin {
         if (section) item.setSection(section);
       });
     }));
+  }
+
+  async goToReference(file, line, source) {
+    const workspace = this.app.workspace;
+    const leaf = source.view.file === file ? source :
+      workspace.getLeavesOfType(VIEW).find(candidate => candidate.view.file === file) ?? workspace.getLeaf("tab");
+    if (leaf.view.getViewType() !== VIEW || leaf.view.file !== file) {
+      await this.open(file, leaf);
+    } else {
+      await workspace.revealLeaf(leaf);
+    }
+    if (leaf.view.getViewType() === VIEW && leaf.view.file === file) leaf.view.revealReference(line);
   }
 
   async open(file, leaf = this.app.workspace.getLeaf(false)) {
