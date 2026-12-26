@@ -561,9 +561,32 @@ body.has-native-chrome.is-android .nmm-focus-bottom-clearance {
   border-radius: 0;
   display: flex;
   flex-direction: column;
-  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
-    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  box-sizing: border-box;
+  padding:
+    max(12px, env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px))
+    max(12px, env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px))
+    max(12px, env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px))
+    max(12px, env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
 }
+.nmm-full-preview-modal > :is(.modal-close-button, .modal-header-button, .modal-title) { display: none; }
+.nmm-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex: none;
+}
+.nmm-preview-title { font-weight: var(--font-semibold, 600); }
+.nmm-preview-header button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.nmm-preview-header button svg { width: 20px; height: 20px; pointer-events: none; }
 .nmm-preview-body { min-height: 0; }
 .nmm-full-preview-modal .nmm-preview-body {
   flex: 1;
@@ -897,9 +920,8 @@ body.has-native-chrome.is-android .nmm-focus-bottom-clearance {
 .nmm-table input { width: 100%; min-width: 60px; }
 .nmm-table-tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px 0 0; }
 .nmm-table-tools button { min-height: 24px; height: auto; font-size: var(--font-ui-smaller); }
-.nmm-table-view-controls { display: flex; justify-content: end; gap: 4px; margin-bottom: 4px; }
-.nmm-table-view-controls button,
-.nmm-code-card > .nmm-code-preview {
+.nmm-block-view-controls { display: flex; justify-content: end; gap: 4px; margin-bottom: 4px; }
+.nmm-block-view-controls button {
   display: grid;
   place-items: center;
   width: 26px;
@@ -909,10 +931,9 @@ body.has-native-chrome.is-android .nmm-focus-bottom-clearance {
   background: var(--background-secondary);
   box-shadow: none;
 }
-.nmm-touch :is(.nmm-table-view-controls button, .nmm-code-card > .nmm-code-preview) { width: 34px; height: 32px; }
-.nmm-table-view-controls > .nmm-table-size[hidden] { display: none; }
-.nmm-table-view-controls svg, .nmm-code-preview svg { width: 14px; height: 14px; }
-.nmm-code-card > .nmm-code-preview { margin: 4px 0 0 auto; }
+.nmm-touch .nmm-block-view-controls button { width: 34px; height: 32px; }
+.nmm-block-view-controls > .nmm-table-size[hidden] { display: none; }
+.nmm-block-view-controls svg { width: 14px; height: 14px; }
 .nmm-table-preview-viewport .nmm-table .nmm-cell { padding: 6px 12px; cursor: inherit; }
 .nmm-table-preview-viewport .nmm-table { background: var(--background-primary); }
 .nmm-empty { color: var(--text-muted); }

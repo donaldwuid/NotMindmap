@@ -1904,9 +1904,10 @@
       const saved = await read();
       const embed = /^  (!\[\[([^\]\n]+)\]\]|!\[([^\]\n]*)\]\(([^\n]+)\))$/m.exec(saved);
       check(embed, "Obsidian's image link was not stored in the node");
-      const href = (embed[2] || decodeURIComponent(embed[4])).split("|")[0];
-      const attachment = await until(() => app.metadataCache.getFirstLinkpathDest(href, file.path),
-        "Obsidian did not index the pasted attachment");
+      const href = (embed[2] || embed[4]).split("|")[0];
+      const attachment = await until(() => app.metadataCache.getFirstLinkpathDest(href, file.path) ||
+        app.metadataCache.getFirstLinkpathDest(decodeURIComponent(href), file.path),
+        "Obsidian did not index the pasted attachment " + JSON.stringify({ href, created: vault.getFiles().filter(f => !originalFiles.has(f)).map(f => f.name) }));
       if (attachment && !originalFiles.has(attachment)) fixtures.push(attachment);
       check(saved === "# Root\n\n- Updated picture ^picture\n  " + embed[1] + "\n- Other\n",
         "Paste lost the node draft or changed unrelated Markdown");
@@ -2487,18 +2488,36 @@
       const { view, read } = await open("full screen previews", source);
       const show = async (label, selector) => {
         const button = await until(() => view.canvas.querySelector('[aria-label="' + label + '"]'), "Missing " + label);
+        const controls = button.parentElement;
+        const content = controls.nextElementSibling;
+        check(Math.abs(button.getBoundingClientRect().right - controls.getBoundingClientRect().right) < 1 &&
+          controls.getBoundingClientRect().bottom <= content.getBoundingClientRect().top,
+          label + " was not anchored above its content on the right");
         button.click();
         return await until(() => document.querySelector(".nmm-full-preview-modal " + selector), label + " did not render");
       };
-      const close = () => document.querySelector(".nmm-full-preview-modal .modal-close-button, .nmm-full-preview-modal .modal-header-button").click();
+      const close = async () => {
+        const modal = document.querySelector(".nmm-full-preview-modal");
+        modal.style.setProperty("--safe-area-inset-top", "52px");
+        modal.style.setProperty("--safe-area-inset-right", "34px");
+        const button = modal.querySelector('[aria-label="Close preview"]');
+        await until(() => {
+          const box = button.getBoundingClientRect(), bounds = modal.getBoundingClientRect();
+          const [x, y] = center(button);
+          return box.top >= bounds.top + 51 && box.right <= bounds.right - 33 &&
+            box.width >= 43.5 && box.height >= 43.5 && button.contains(document.elementFromPoint(x, y));
+        }, "The full-screen close button was not tappable inside the safe area");
+        button.click();
+        check(!modal.isConnected, "The full-screen close button did not dismiss the preview");
+      };
       const zoomIn = () => document.querySelector('.nmm-full-preview-modal [aria-label="Zoom in"]').click();
       const codeBlock = await show("Full-screen code preview", "pre code");
       const before = codeBlock.getBoundingClientRect().height;
       zoomIn();
       check(codeBlock.getBoundingClientRect().height > before, "The code preview did not zoom");
-      close();
+      await close();
       await show("Full-screen mermaid diagram preview", ".mermaid svg");
-      close();
+      await close();
 
       const table = await show("Full-screen table preview", ".nmm-table");
       const viewport = table.closest(".nmm-preview-viewport");
@@ -2513,7 +2532,7 @@
       check(viewport.scrollLeft > 0 && viewport.scrollTop > 0 &&
         Math.abs(corner.getBoundingClientRect().top - y) < 3 &&
         Math.abs(first.getBoundingClientRect().left - x) < 3, "Full-screen table headers did not stay frozen while zoomed");
-      close();
+      await close();
       check(await read() === source, "A preview changed the source note");
     },
 

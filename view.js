@@ -2974,10 +2974,10 @@ class MindMapView extends FileView {
         this.renderImageControls(rendered, embeds, doc, node);
         if (node.codeEnd) {
           const kind = /^(?:`{3,}|~{3,})[ \t]*mermaid\b/i.test(formatted) ? "Mermaid diagram" : "Code";
-          const preview = this.contentPreviewButton(card, kind, () => {
-            this.showContentPreview(kind, (content, renderer) => this.renderMarkdown(formatted, content, renderer));
-          });
-          preview.classList.add("nmm-code-preview");
+          const actions = card.createDiv("nmm-block-view-controls");
+          this.contentPreviewButton(actions, kind, () =>
+            this.showContentPreview(kind, (content, renderer) => this.renderMarkdown(formatted, content, renderer)));
+          card.prepend(actions);
         }
       });
     }
@@ -3217,6 +3217,7 @@ class MindMapView extends FileView {
     this.setImageGlyph(options);
     options.classList.add("nmm-image-menu");
     options.setAttribute("aria-haspopup", "menu");
+    actions.prepend(options);
     options.inert = Boolean(this.nodeFocus);
     const handle = frame.createEl("button", { cls: "nmm-image-handle", attr: {
       type: "button", title: "Drag to resize image", "aria-label": "Drag to resize image", tabindex: "-1",
@@ -3344,6 +3345,11 @@ class MindMapView extends FileView {
     modal.setTitle(kind + " preview");
     modal.modalEl.classList.add("nmm-content-preview-modal", image ? "nmm-image-preview-modal" : "nmm-full-preview-modal");
     modal.contentEl.classList.add("nmm-preview-body");
+    if (!image) {
+      const header = modal.contentEl.createDiv("nmm-preview-header");
+      header.createDiv({ cls: "nmm-preview-title", text: kind + " preview" });
+      this.toolbarIcon(header, "x", "Close preview", () => modal.close());
+    }
     const viewport = modal.contentEl.createDiv({
       cls: "nmm-preview-viewport" + (image ? " nmm-image-preview-viewport" : ""),
       attr: { tabindex: "0", role: "region", "aria-label": kind + " preview canvas" },
@@ -4756,7 +4762,7 @@ class MindMapView extends FileView {
       this.requestDraw();
     });
     toggleSize.classList.add("nmm-table-size");
-    const viewControls = wrapper.createDiv("nmm-table-view-controls");
+    const viewControls = wrapper.createDiv("nmm-block-view-controls");
     viewControls.append(toggleSize);
     this.contentPreviewButton(viewControls, "Table", () => this.showTablePreview(grid));
     wrapper.prepend(viewControls);
