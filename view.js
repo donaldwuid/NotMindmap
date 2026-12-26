@@ -22,6 +22,7 @@ const REFERENCE_VIEW = "notmindmap-reference";
 const SVG = "http://www.w3.org/2000/svg";
 const HOLD_MS = 500;
 const TOUCH_SLOP = 9;
+const DEFAULT_MAP_ZOOM = .7;
 const MOBILE_OVERVIEW_ZOOM = .30;
 const DOUBLE_TAP_MS = 320;
 const MODE_LABEL = "Mindmap Mode";
@@ -161,7 +162,7 @@ class MindMapView extends FileView {
     this.version = 0;
     this.readSequence = 0;
     this.appliedRead = 0;
-    this.zoom = 1;
+    this.zoom = DEFAULT_MAP_ZOOM;
     this.pan = { x: 0, y: 0 };
     this.pending = Promise.resolve();
     this.undoStack = [];
@@ -295,7 +296,7 @@ class MindMapView extends FileView {
     this.toolbarIcon(camera, "locate-fixed", "Recenter map", () => this.recenter());
     const zoom = secondary.createDiv({ cls: "nmm-tool-group nmm-zoom-tools", attr: { role: "group", "aria-label": "Zoom" } });
     this.button(zoom, "−", () => this.setZoom(this.zoom / 1.15), "Zoom out");
-    this.zoomButton = this.button(zoom, "100%", () => this.setZoom(1), "Reset zoom");
+    this.zoomButton = this.button(zoom, "100%", () => this.setZoom(DEFAULT_MAP_ZOOM), "Reset zoom");
     this.button(zoom, "+", () => this.setZoom(this.zoom * 1.15), "Zoom in");
     const help = this.toolbarIcon(this.toolbar, "circle-help", "Cheat sheet", () => this.showCheatSheet());
     help.setAttribute("aria-haspopup", "dialog");
@@ -657,6 +658,8 @@ class MindMapView extends FileView {
     this.selected.clear();
     this.tableSorts.clear();
     this.expandedTables.clear();
+    this.zoom = DEFAULT_MAP_ZOOM;
+    this.updateZoomLabel();
     this.pan = { x: 0, y: 0 };
     await this.reload(file);
     if (this.touchUI && this.file === file) this.placeInitialRoot();
@@ -1295,7 +1298,7 @@ class MindMapView extends FileView {
     menu.addItem(item => item.setTitle("Recenter map").setIcon("locate-fixed").onClick(() => this.recenter()));
     menu.addItem(item => item.setTitle("Zoom in").onClick(() => this.setZoom(this.zoom * 1.15, zoomAnchor)));
     menu.addItem(item => item.setTitle("Zoom out").onClick(() => this.setZoom(this.zoom / 1.15, zoomAnchor)));
-    menu.addItem(item => item.setTitle("Reset zoom").onClick(() => this.setZoom(1)));
+    menu.addItem(item => item.setTitle("Reset zoom").onClick(() => this.setZoom(DEFAULT_MAP_ZOOM)));
   }
 
   showMapMenu(menu, event, touch) {
@@ -1737,7 +1740,7 @@ class MindMapView extends FileView {
     this.selected = new Set(saved.selected.filter(valid).map(key => this.resolveNode(key)).filter(Boolean));
     this.zoom = saved.zoom;
     this.pan = saved.pan;
-    this.zoomButton.setText(Math.round(this.zoom * 100) + "%");
+    this.updateZoomLabel();
     this.updateSearchBack();
     this.render(this.doc, { preservePosition: false, recover });
   }
@@ -2562,7 +2565,7 @@ class MindMapView extends FileView {
       for (const key of unfolded) this.collapsed.add(key);
       this.pan = { ...state.returnView.pan };
       this.zoom = state.returnView.zoom;
-      this.zoomButton.setText(Math.round(this.zoom * 100) + "%");
+      this.updateZoomLabel();
     }
   }
 
@@ -4866,6 +4869,10 @@ class MindMapView extends FileView {
     updateSort();
   }
 
+  updateZoomLabel() {
+    this.zoomButton.setText(Math.round(this.zoom / DEFAULT_MAP_ZOOM * 100) + "%");
+  }
+
   setZoom(value, event, pinchDelta) {
     if (Number.isNaN(value)) return;
     this.stopCameraPan();
@@ -4886,7 +4893,7 @@ class MindMapView extends FileView {
       this.pan.x = x - (x - this.pan.x) * next / this.zoom;
       this.pan.y = y - (y - this.pan.y) * next / this.zoom;
       this.zoom = next;
-      this.zoomButton.setText(Math.round(this.zoom * 100) + "%");
+      this.updateZoomLabel();
     } else if (!pinchDelta?.x && !pinchDelta?.y) return;
     if (pinchDelta) {
       this.pan.x += pinchDelta.x;
@@ -5519,7 +5526,7 @@ class NodeFocusLight {
     context.globalAlpha = 1;
     // Each beam removes a fraction of the remaining shade, blending overlaps smoothly.
     context.globalCompositeOperation = "destination-out";
-    const spread = Math.max(48, Math.min(128, Math.min(surface.width, surface.height) * .22));
+    const spread = Math.max(48, Math.min(128, Math.min(surface.width, surface.height) * .22)) * Math.min(this.zoom, 1);
     const spotlight = (box, reach) => {
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
       const rx = Math.max(1, (box.width / 2 + 2) * Math.SQRT2);
