@@ -2476,6 +2476,47 @@
         "A substantially taller table did not return to the scrolling height limit");
     },
 
+    async "Open and zoom full-screen block previews without changing the map"() {
+      const code = "```js\nconsole.log('Preview');\n```";
+      const diagram = "```mermaid\ngraph LR\nA[Start] --> B[Finish]\n```";
+      const headers = Array.from({ length: 16 }, (_, i) => "Column " + i);
+      const row = cells => "| " + cells.join(" | ") + " |";
+      const source = ["# Root", "", code, "", diagram, "", row(headers),
+        row(headers.map(() => "---")),
+        ...Array.from({ length: 35 }, (_, i) => row(headers.map((_, j) => "Value " + i + "-" + j))), ""].join("\n");
+      const { view, read } = await open("full screen previews", source);
+      const show = async (label, selector) => {
+        const button = await until(() => view.canvas.querySelector('[aria-label="' + label + '"]'), "Missing " + label);
+        button.click();
+        return await until(() => document.querySelector(".nmm-full-preview-modal " + selector), label + " did not render");
+      };
+      const close = () => document.querySelector(".nmm-full-preview-modal .modal-close-button, .nmm-full-preview-modal .modal-header-button").click();
+      const zoomIn = () => document.querySelector('.nmm-full-preview-modal [aria-label="Zoom in"]').click();
+      const codeBlock = await show("Full-screen code preview", "pre code");
+      const before = codeBlock.getBoundingClientRect().height;
+      zoomIn();
+      check(codeBlock.getBoundingClientRect().height > before, "The code preview did not zoom");
+      close();
+      await show("Full-screen mermaid diagram preview", ".mermaid svg");
+      close();
+
+      const table = await show("Full-screen table preview", ".nmm-table");
+      const viewport = table.closest(".nmm-preview-viewport");
+      for (let i = 0; i < 4; i++) zoomIn();
+      const corner = table.querySelector("thead th"), first = table.querySelector("tbody td");
+      const x = viewport.getBoundingClientRect().left, y = viewport.getBoundingClientRect().top;
+      viewport.scrollTo(0, 0);
+      viewport.setPointerCapture = () => {};
+      viewport.hasPointerCapture = () => true;
+      viewport.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse", pointerId: 1, button: 0 }));
+      viewport.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", pointerId: 1, movementX: -100, movementY: -100 }));
+      check(viewport.scrollLeft > 0 && viewport.scrollTop > 0 &&
+        Math.abs(corner.getBoundingClientRect().top - y) < 3 &&
+        Math.abs(first.getBoundingClientRect().left - x) < 3, "Full-screen table headers did not stay frozen while zoomed");
+      close();
+      check(await read() === source, "A preview changed the source note");
+    },
+
     async "Scroll a large table while keeping its first row and column frozen"() {
       const columns = Array.from({ length: 12 }, (_, i) => "Column " + (i + 1));
       const row = cells => "| " + cells.join(" | ") + " |";

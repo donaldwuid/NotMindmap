@@ -17,7 +17,7 @@ Open a Markdown note and choose **Mindmap Mode (by NotMindmap)** from the note m
 Along with smooth everyday mind map editing, here’s what stands out.
 
 - **Desktop and mobile.** Keyboard shortcuts and drag-and-drop on desktop. Touch editing, gestures, and multi-node moves on mobile.
-- **Editable tables.** Edit and reorganize Markdown tables in the map, with frozen headers and first columns, sort previews, and an expandable view.
+- **Editable tables.** Edit and reorganize Markdown tables in the map, with frozen headers and first columns, sort previews, in-place expansion, and a zoomable full-screen view.
 
   ![Editable tables demo](assets/features/tables.gif)
 - **Summaries.** Capture the takeaway from one or more branches. Summaries stay visible when their branches are folded.
@@ -30,6 +30,7 @@ Along with smooth everyday mind map editing, here’s what stands out.
 
   ![Create a boundary, then edit and save its label](assets/features/boundaries.gif)
 - **Images.** Embed screenshots and diagrams in Markdown nodes, with in-place resizing, replacement, and a zoomable preview.
+- **Full-screen previews.** Zoom and pan Mermaid diagrams and code blocks without losing your place in the map.
 - **Focus Reading.** Follow a moving spotlight through the document, one branch at a time, with visit history and offline read-aloud.
 
   ![Follow the spotlight through the document and return to a lit ancestor](assets/features/focus.gif)

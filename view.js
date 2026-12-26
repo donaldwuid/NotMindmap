@@ -487,7 +487,7 @@ class MindMapView extends FileView {
       }
       if (!this.nodeFocus || !this.tree.contains(event.target)) return;
       if (current && event.target.closest(".nmm-table-size")) return;
-      if (lit && (image || event.target.closest("a[href], a.internal-link, .nmm-image-preview-button"))) return;
+      if (lit && (image || event.target.closest("a[href], a.internal-link, .nmm-preview-button"))) return;
       event.preventDefault();
       event.stopPropagation();
       if (card) this.visitFocusNode(this.focusAncestorCards.get(card));
@@ -507,7 +507,7 @@ class MindMapView extends FileView {
           this.exitFocus();
         } else if (!event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey &&
             !event.target.closest("input, textarea, [contenteditable]")) {
-          const readingButton = event.target.closest(".nmm-table-size, .nmm-image-preview-button");
+          const readingButton = event.target.closest(".nmm-table-size, .nmm-preview-button");
           if (readingButton && (event.key === "Enter" || (event.key === " " && !event.shiftKey))) return;
           if (event.key === "Enter" && this.tree.contains(event.target) &&
               event.target.closest("a[href], a.internal-link")) return;
@@ -716,6 +716,7 @@ class MindMapView extends FileView {
   }
 
   async onUnloadFile() {
+    this.contentPreview?.close();
     this.traceMap("note-unload");
     this.formatChoice = null;
     this.activeMapMenu?.hide();
@@ -763,6 +764,7 @@ class MindMapView extends FileView {
 
   async onClose() {
     this.traceMap("view-close");
+    this.contentPreview?.close();
     this.activeMapMenu?.hide();
     this.activeMapMenu = null;
     this.rememberMap();
@@ -2970,6 +2972,13 @@ class MindMapView extends FileView {
         this.focusTextReady.delete(rendered);
         if (this.doc !== doc || !rendered.isConnected) return;
         this.renderImageControls(rendered, embeds, doc, node);
+        if (node.codeEnd) {
+          const kind = /^(?:`{3,}|~{3,})[ \t]*mermaid\b/i.test(formatted) ? "Mermaid diagram" : "Code";
+          const preview = this.contentPreviewButton(card, kind, () => {
+            this.showContentPreview(kind, (content, renderer) => this.renderMarkdown(formatted, content, renderer));
+          });
+          preview.classList.add("nmm-code-preview");
+        }
       });
     }
     title.addEventListener("pointerdown", event => {
@@ -3057,13 +3066,17 @@ class MindMapView extends FileView {
     return card;
   }
 
-  renderMarkdown(text, parent) {
-    const renderer = this.renderers;
+  renderMarkdown(text, parent, renderer = this.renderers) {
     const done = MarkdownRenderer.render(this.app, text, parent, this.file.path, renderer).catch(error => {
-      if (renderer !== this.renderers || !parent.isConnected || error?.name === "AbortError") return;
+      if (!parent.isConnected || error?.name === "AbortError") return;
       parent.setText(text);
       console.error("NotMindmap Markdown: " + (error?.stack || error?.message || String(error)));
     });
+    this.bindMarkdownLinks(parent);
+    return done;
+  }
+
+  bindMarkdownLinks(parent) {
     parent.addEventListener("click", event => {
       const link = event.target.closest("a.internal-link");
       if (link) {
@@ -3074,7 +3087,6 @@ class MindMapView extends FileView {
         openExternalMarkdownLink(event);
       }
     });
-    return done;
   }
 
   async openReference(link, newTab) {
@@ -3189,7 +3201,7 @@ class MindMapView extends FileView {
     const actions = frame.createSpan("nmm-image-actions");
     const preview = this.toolbarIcon(actions, "eye", "Preview image", () => this.showImagePreview(image));
     this.setImageGlyph(preview);
-    preview.classList.add("nmm-image-preview-button");
+    preview.classList.add("nmm-image-preview-button", "nmm-preview-button");
     preview.setAttribute("aria-haspopup", "dialog");
     if (index === undefined) return;
     const selection = this.resizedImageSelection;
@@ -3292,34 +3304,84 @@ class MindMapView extends FileView {
     picker.open();
   }
 
+  contentPreviewButton(parent, kind, open) {
+    const button = this.toolbarIcon(parent, "eye", "Full-screen " + kind.toLowerCase() + " preview", open);
+    button.classList.add("nmm-preview-button");
+    button.setAttribute("aria-haspopup", "dialog");
+    return button;
+  }
+
   showImagePreview(source) {
     if (!source.src) return;
-    const modal = new Modal(this.app);
-    modal.setTitle("Image preview");
-    modal.modalEl.classList.add("nmm-image-preview-modal");
-    const viewport = modal.contentEl.createDiv("nmm-image-preview-viewport");
-    const image = viewport.createEl("img", { attr: { src: source.currentSrc || source.src, alt: source.alt, draggable: "false" } });
-    const controls = modal.contentEl.createDiv("nmm-image-preview-controls");
+    this.showContentPreview("Image", content => {
+      return content.createEl("img", { attr: {
+        src: source.currentSrc || source.src, alt: source.alt, draggable: "false",
+      } });
+    }, { image: true });
+  }
+
+  showTablePreview(grid) {
+    this.showContentPreview("Table", content => {
+      const table = grid.cloneNode(true);
+      for (const input of table.querySelectorAll("input")) {
+        input.parentElement.querySelector(".nmm-cell").hidden = false;
+        input.remove();
+      }
+      for (const control of table.querySelectorAll(".nmm-sort, .nmm-table-grip")) control.remove();
+      for (const cell of table.querySelectorAll(".nmm-cell")) {
+        cell.removeAttribute("tabindex");
+        cell.removeAttribute("role");
+        cell.removeAttribute("title");
+      }
+      content.append(table);
+      this.bindMarkdownLinks(content);
+    }, { table: true });
+  }
+
+  showContentPreview(kind, populate, { image = false, table = false } = {}) {
+    this.contentPreview?.close();
+    const modal = this.contentPreview = new Modal(this.app);
+    modal.setTitle(kind + " preview");
+    modal.modalEl.classList.add("nmm-content-preview-modal", image ? "nmm-image-preview-modal" : "nmm-full-preview-modal");
+    modal.contentEl.classList.add("nmm-preview-body");
+    const viewport = modal.contentEl.createDiv({
+      cls: "nmm-preview-viewport" + (image ? " nmm-image-preview-viewport" : ""),
+      attr: { tabindex: "0", role: "region", "aria-label": kind + " preview canvas" },
+    });
+    if (table) viewport.classList.add("nmm-table-preview-viewport");
+    viewport.classList.add("markdown-rendered");
+    const content = viewport.createDiv("nmm-preview-content");
+    const controls = modal.contentEl.createDiv("nmm-preview-controls");
+    const renderer = this.addChild(new Component());
     let scale = 1;
-    const fitWidth = () => Math.min(image.naturalWidth, viewport.clientWidth,
-      image.naturalWidth * viewport.clientHeight / image.naturalHeight);
+    let picture;
     const resize = () => {
-      if (image.naturalWidth) image.style.width = fitWidth() * scale + "px";
+      if (image) {
+        if (!picture?.naturalWidth) return;
+        content.style.width = Math.min(picture.naturalWidth, viewport.clientWidth,
+          picture.naturalWidth * viewport.clientHeight / picture.naturalHeight) + "px";
+      }
+      content.style.zoom = String(scale);
     };
     const zoom = (value, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) => {
-      const before = image.getBoundingClientRect();
-      const frame = viewport.getBoundingClientRect();
+      const before = content.getBoundingClientRect();
       if (!before.width || !before.height) return;
+      const frame = viewport.getBoundingClientRect();
       const pointX = (frame.left + x - before.left) / before.width;
       const pointY = (frame.top + y - before.top) / before.height;
-      scale = Math.max(1, Math.min(12, value));
+      scale = Math.max(image ? 1 : .35, Math.min(12, value));
       resize();
-      const after = image.getBoundingClientRect();
+      const after = content.getBoundingClientRect();
       viewport.scrollLeft += after.left + pointX * after.width - frame.left - x;
       viewport.scrollTop += after.top + pointY * after.height - frame.top - y;
     };
+    const fit = () => {
+      zoom(image ? 1 : Math.min(1, scale * viewport.clientWidth / content.getBoundingClientRect().width,
+        scale * viewport.clientHeight / content.getBoundingClientRect().height));
+      viewport.scrollTo(0, 0);
+    };
     this.toolbarIcon(controls, "minus", "Zoom out", () => zoom(scale / 1.4));
-    this.button(controls, "Fit", () => zoom(1), "Fit image");
+    this.button(controls, "Fit", fit, "Fit " + kind.toLowerCase());
     this.toolbarIcon(controls, "plus", "Zoom in", () => zoom(scale * 1.4));
     viewport.addEventListener("wheel", event => {
       if (!event.ctrlKey) return;
@@ -3328,7 +3390,8 @@ class MindMapView extends FileView {
       zoom(scale * Math.exp(-event.deltaY / 120), event.clientX - rect.left, event.clientY - rect.top);
     }, { passive: false });
     viewport.addEventListener("pointerdown", event => {
-      if (event.pointerType !== "mouse" || event.button !== 0 || event.target !== image) return;
+      if (event.pointerType !== "mouse" || event.button !== 0 || event.target.closest("a, button, input, textarea")) return;
+      event.preventDefault();
       viewport.setPointerCapture(event.pointerId);
     });
     viewport.addEventListener("pointermove", event => {
@@ -3348,12 +3411,27 @@ class MindMapView extends FileView {
       pinch = distance;
     }, { passive: false });
     for (const type of ["touchend", "touchcancel"]) viewport.addEventListener(type, () => { pinch = undefined; });
+    viewport.addEventListener("dragstart", event => event.preventDefault());
     const observer = new ResizeObserver(resize);
-    modal.onClose = () => observer.disconnect();
+    modal.onClose = () => {
+      observer.disconnect();
+      this.removeChild(renderer);
+      if (this.contentPreview === modal) this.contentPreview = null;
+    };
     modal.open();
-    observer.observe(viewport);
-    image.addEventListener("load", resize);
-    resize();
+    const ready = populate(content, renderer);
+    if (image) {
+      picture = ready;
+      picture.addEventListener("load", resize, { once: true });
+      observer.observe(viewport);
+      resize();
+    } else {
+      void Promise.resolve(ready).then(() => {
+        if (!content.isConnected) return;
+        const svg = content.querySelector(".mermaid svg");
+        if (svg?.viewBox.baseVal.width) svg.style.width = svg.viewBox.baseVal.width + "px";
+      });
+    }
   }
 
   dropAt(x, y) {
@@ -4678,7 +4756,10 @@ class MindMapView extends FileView {
       this.requestDraw();
     });
     toggleSize.classList.add("nmm-table-size");
-    wrapper.prepend(toggleSize);
+    const viewControls = wrapper.createDiv("nmm-table-view-controls");
+    viewControls.append(toggleSize);
+    this.contentPreviewButton(viewControls, "Table", () => this.showTablePreview(grid));
+    wrapper.prepend(viewControls);
     const updateOverflow = () => {
       const owner = scroll.ownerDocument.defaultView;
       const style = owner.getComputedStyle(scroll);

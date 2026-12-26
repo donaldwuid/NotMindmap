@@ -551,27 +551,47 @@ body.has-native-chrome.is-android .nmm-focus-bottom-clearance {
   margin: auto;
   pointer-events: none;
 }
-.nmm-image-preview-controls svg { width: 16px; height: 16px; vertical-align: middle; }
+.nmm-preview-controls svg { width: 16px; height: 16px; vertical-align: middle; }
 .nmm-image-preview-modal { width: min(96vw, 1100px); }
-.nmm-image-preview-viewport {
-  height: min(64vh, 720px);
+.nmm-full-preview-modal {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+.nmm-preview-body { min-height: 0; }
+.nmm-full-preview-modal .nmm-preview-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.nmm-preview-viewport {
+  min-height: 0;
+  flex: 1;
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--background-secondary);
   border-radius: 6px;
   touch-action: pan-x pan-y;
-}
-.nmm-image-preview-viewport img {
-  display: block;
-  max-width: none;
-  margin-inline: auto;
-  user-select: none;
   cursor: grab;
 }
-.nmm-image-preview-viewport img:active { cursor: grabbing; }
-.nmm-image-preview-controls {
+.nmm-preview-viewport:active { cursor: grabbing; }
+.nmm-preview-content { width: max-content; max-width: none; margin-inline: auto; }
+.nmm-preview-viewport pre { margin: 0; max-height: none; overflow: visible; white-space: pre; }
+.nmm-preview-viewport pre code { white-space: inherit; }
+.nmm-preview-viewport .mermaid svg { display: block; max-width: none !important; }
+.nmm-image-preview-viewport { height: min(64vh, 720px); }
+.nmm-image-preview-viewport img { display: block; width: 100%; max-width: none; user-select: none; }
+.nmm-preview-controls {
   display: flex;
   justify-content: center;
+  flex: none;
   gap: 6px;
   margin-top: 10px;
 }
@@ -796,7 +816,7 @@ body.has-native-chrome.is-android .nmm-focus-bottom-clearance {
   max-height: calc(var(--nmm-table-height-limit) * 1vh / var(--nmm-table-fit-ratio));
 }
 .nmm .nmm-table-expanded > .nmm-table-scroll { max-height: 86vh; }
-.nmm .nmm-table {
+:is(.nmm, .nmm-table-preview-viewport) .nmm-table {
   width: max-content;
   min-width: 100%;
   max-width: none;
@@ -805,28 +825,28 @@ body.has-native-chrome.is-android .nmm-focus-bottom-clearance {
   color: var(--text-normal);
 }
 .nmm .nmm-table.nmm-table-measure-width { min-width: 0; }
-.nmm .nmm-table :is(th, td) {
+:is(.nmm, .nmm-table-preview-viewport) .nmm-table :is(th, td) {
   border: 0;
   border-inline-end: 1px solid var(--background-modifier-border);
   border-block-end: 1px solid var(--background-modifier-border);
   padding: 0;
   min-width: 46px;
 }
-.nmm .nmm-table :is(th, td):first-child {
+:is(.nmm, .nmm-table-preview-viewport) .nmm-table :is(th, td):first-child {
   position: sticky;
   inset-inline-start: 0;
   z-index: 1;
   border-inline-start: 1px solid var(--background-modifier-border);
 }
-.nmm .nmm-table thead th {
+:is(.nmm, .nmm-table-preview-viewport) .nmm-table thead th {
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
   border-block-start: 1px solid var(--background-modifier-border);
   text-align: start;
 }
-.nmm .nmm-table thead th:first-child { z-index: 3; }
-.nmm .nmm-table :is(thead th, tbody td:first-child)::before {
+:is(.nmm, .nmm-table-preview-viewport) .nmm-table thead th:first-child { z-index: 3; }
+:is(.nmm, .nmm-table-preview-viewport) .nmm-table :is(thead th, tbody td:first-child)::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -834,9 +854,9 @@ body.has-native-chrome.is-android .nmm-focus-bottom-clearance {
   pointer-events: none;
   background: var(--background-primary);
 }
-.nmm .nmm-table thead th::before { background: var(--background-secondary); }
-.nmm .nmm-table .nmm-cell { max-width: 220px; white-space: normal; }
-.nmm .nmm-table :is(th, td):first-child .nmm-cell { max-width: min(160px, 40cqw); }
+:is(.nmm, .nmm-table-preview-viewport) .nmm-table thead th::before { background: var(--background-secondary); }
+:is(.nmm, .nmm-table-preview-viewport) .nmm-table .nmm-cell { max-width: 220px; white-space: normal; }
+:is(.nmm, .nmm-table-preview-viewport) .nmm-table :is(th, td):first-child .nmm-cell { max-width: min(160px, 40cqw); }
 .nmm-table :is(th, td:first-child) .nmm-cell { padding-inline-start: 23px; }
 .nmm-table th .nmm-cell { padding-inline-end: 30px; cursor: pointer; }
 .nmm-table .nmm-sort {
@@ -877,19 +897,24 @@ body.has-native-chrome.is-android .nmm-focus-bottom-clearance {
 .nmm-table input { width: 100%; min-width: 60px; }
 .nmm-table-tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px 0 0; }
 .nmm-table-tools button { min-height: 24px; height: auto; font-size: var(--font-ui-smaller); }
-.nmm-table-wrap > .nmm-table-size {
+.nmm-table-view-controls { display: flex; justify-content: end; gap: 4px; margin-bottom: 4px; }
+.nmm-table-view-controls button,
+.nmm-code-card > .nmm-code-preview {
   display: grid;
   place-items: center;
   width: 26px;
   height: 24px;
-  margin: 0 0 4px auto;
+  margin: 0;
   padding: 0;
   background: var(--background-secondary);
   box-shadow: none;
 }
-.nmm-touch .nmm-table-wrap > .nmm-table-size { width: 34px; height: 32px; }
-.nmm-table-wrap > .nmm-table-size[hidden] { display: none; }
-.nmm-table-size svg { width: 14px; height: 14px; }
+.nmm-touch :is(.nmm-table-view-controls button, .nmm-code-card > .nmm-code-preview) { width: 34px; height: 32px; }
+.nmm-table-view-controls > .nmm-table-size[hidden] { display: none; }
+.nmm-table-view-controls svg, .nmm-code-preview svg { width: 14px; height: 14px; }
+.nmm-code-card > .nmm-code-preview { margin: 4px 0 0 auto; }
+.nmm-table-preview-viewport .nmm-table .nmm-cell { padding: 6px 12px; cursor: inherit; }
+.nmm-table-preview-viewport .nmm-table { background: var(--background-primary); }
 .nmm-empty { color: var(--text-muted); }
 
 .nmm-summary-ranges { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
