@@ -339,7 +339,8 @@ class MindMapView extends FileView {
     const layout = this.contentEl.createDiv("nmm-map-layout");
     this.canvas = layout.createDiv({ cls: "nmm-canvas", attr: { "data-ignore-swipe": "true" } });
     const reference = layout.createEl("aside", { cls: "nmm-reference", attr: { hidden: true, "aria-label": "NotMindmap Side Panel" } });
-    this.reference = this.addChild(new ReferencePreview(this.app, reference, (file, line) => this.goToReference(file, line, this.leaf)));
+    this.reference = this.addChild(new ReferencePreview(this.app, reference,
+      (file, line) => this.goToReference(file, line, this.leaf), () => this.updateReferenceInset()));
     const dismissReference = event => {
       if (reference.contains(event.target)) return;
       const link = event.target.closest("a.internal-link");
@@ -615,19 +616,22 @@ class MindMapView extends FileView {
       if (node) this.handleNodeKey(event, title, node);
     }, true);
     this.observer = new ResizeObserver(entries => {
-      this.updateViewportAfterResize(entries.some(entry => entry.target === this.canvas || entry.target === this.focusBottomClearance));
+      this.updateReferenceInset();
+      this.updateViewportAfterResize(entries.some(entry => entry.target === this.canvas || entry.target === this.mobileBottomClearance));
       this.requestDraw();
     });
     this.observer.observe(this.tree);
     this.observer.observe(this.canvas);
     this.cardObserver = new ResizeObserver(() => this.requestDraw());
     if (this.touchUI) {
-      this.focusBottomClearance = this.canvas.createDiv({
-        cls: "nmm-focus-bottom-clearance", attr: { "aria-hidden": "true" },
+      this.mobileBottomClearance = layout.createDiv({
+        cls: "nmm-mobile-bottom-clearance", attr: { "aria-hidden": "true" },
       });
-      this.observer.observe(this.focusBottomClearance);
+      this.observer.observe(this.mobileBottomClearance);
+      this.observer.observe(reference);
       const viewport = this.canvas.ownerDocument.defaultView.visualViewport;
       const showEditor = () => {
+        this.updateReferenceInset();
         if (this.nodeFocus) return this.showNodeInViewport(this.nodeFocus.node, false);
         const input = this.canvas.ownerDocument.activeElement;
         if (!input?.matches(".nmm-inline-edit") || !this.tree.contains(input)) return;
@@ -2257,6 +2261,29 @@ class MindMapView extends FileView {
     };
   }
 
+  mobileOverlayFrame(bounds) {
+    const frame = this.viewportFrame(bounds);
+    const owner = this.canvas.ownerDocument;
+    const win = owner.defaultView;
+    const clearance = this.mobileBottomClearance.getBoundingClientRect().height;
+    frame.bottom = Math.min(frame.bottom, win.innerHeight - clearance);
+    for (const bar of owner.querySelectorAll(".mobile-navbar, .mobile-toolbar")) {
+      const box = bar.getBoundingClientRect();
+      if (!box.height || box.top < frame.top || box.top >= frame.bottom ||
+          box.right <= frame.left || box.left >= frame.right) continue;
+      const style = win.getComputedStyle(bar);
+      if (style.visibility === "visible" && Number(style.opacity) > 0) frame.bottom = box.top;
+    }
+    return frame;
+  }
+
+  updateReferenceInset() {
+    if (!this.mobileBottomClearance || this.reference.panel.hidden) return;
+    const panel = this.reference.panel;
+    const bounds = panel.getBoundingClientRect();
+    panel.style.setProperty("--nmm-reference-bottom-inset", Math.max(0, bounds.bottom - this.mobileOverlayFrame(bounds).bottom) + "px");
+  }
+
   updateViewportAfterResize(canvasResized) {
     if (this.initialRootPending) this.placeInitialRoot();
     if (this.nodeFocus && canvasResized) {
@@ -2312,17 +2339,8 @@ class MindMapView extends FileView {
     this.stopCameraPan();
     this.cameraAnchor = null;
     const canvas = this.canvas.getBoundingClientRect();
-    const frame = this.viewportFrame(canvas);
+    const frame = this.nodeFocus && this.touchUI ? this.mobileOverlayFrame(canvas) : this.viewportFrame(canvas);
     if (this.nodeFocus && this.touchUI) {
-      const win = this.canvas.ownerDocument.defaultView;
-      const clearance = this.focusBottomClearance.getBoundingClientRect().height;
-      frame.bottom = Math.min(frame.bottom, win.innerHeight - clearance);
-      for (const bar of this.canvas.ownerDocument.querySelectorAll(".mobile-navbar, .mobile-toolbar")) {
-        const box = bar.getBoundingClientRect();
-        const style = win.getComputedStyle(bar);
-        if (box.height && box.bottom > frame.top && box.left < frame.right && box.right > frame.left &&
-            box.top >= frame.top && style.visibility === "visible" && Number(style.opacity) > 0) frame.bottom = Math.min(frame.bottom, box.top);
-      }
       this.focusNavigation.style.setProperty("--nmm-focus-bottom-inset", Math.max(0, canvas.bottom - frame.bottom) + "px");
     }
     if (this.nodeFocus && this.focusNavigation.offsetHeight) {
@@ -5656,11 +5674,12 @@ function route(a, b) {
 }
 
 class ReferencePreview extends Component {
-  constructor(app, panel, goToNode) {
+  constructor(app, panel, goToNode, updateInset) {
     super();
     this.app = app;
     this.panel = panel;
     this.goToNode = goToNode;
+    this.updateInset = updateInset;
     this.headerSize = 30;
   }
 
@@ -5670,6 +5689,7 @@ class ReferencePreview extends Component {
     const panel = this.panel;
     panel.empty();
     panel.hidden = false;
+    this.updateInset();
     const widthHandle = panel.createDiv("nmm-reference-width-handle");
     this.bindSplit(widthHandle, {
       label: "Preview width", vertical: true, min: 30, max: 70,
@@ -5689,12 +5709,9 @@ class ReferencePreview extends Component {
       button.addEventListener("click", run);
       return button;
     };
-    let currentSubpath = subpath;
     let currentLine;
     const locate = action("locate-fixed", "Go to node", () => void this.goToNode(file, currentLine));
     locate.disabled = true;
-    action("file-text", "Open note", () =>
-      void this.app.workspace.openLinkText(file.path + (currentSubpath || ""), file.path, true));
     action("x", "Close preview", () => this.close());
     const outline = header.createDiv("nmm-reference-outline");
     const title = outline.createDiv("nmm-reference-title");
@@ -5740,7 +5757,6 @@ class ReferencePreview extends Component {
         button.style.setProperty("--nmm-toc-depth", heading.level - firstLevel);
         entries.push(button);
         button.addEventListener("click", () => {
-          currentSubpath = "#" + heading.heading;
           currentLine = heading.position.start.line;
           locate.disabled = false;
           const next = headings.find((item, position) => position > index && item.level <= heading.level);

@@ -316,6 +316,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.nmm-reference-body { padding-block-end: calc(var(--size-4-3) + var(--nmm-reference-bottom-inset, 0px)); }
 .nmm-reference-outline { scrollbar-gutter: stable; }
 .nmm-reference-bar { flex: none; }
 .nmm-reference-toc {
@@ -402,7 +403,7 @@
   pointer-events: none;
 }
 .nmm-focus-light > canvas { display: block; width: 100%; height: 100%; }
-.nmm-focus-bottom-clearance {
+.nmm-mobile-bottom-clearance {
   position: absolute;
   inset: auto auto 0 0;
   width: 0;
@@ -410,11 +411,11 @@
   visibility: hidden;
   pointer-events: none;
 }
-body.has-native-chrome:not(.is-android) .nmm-focus-bottom-clearance {
+body.has-native-chrome:not(.is-android) .nmm-mobile-bottom-clearance {
   /* Match Obsidian's own fallback when native navigation has no DOM rectangle. */
   min-height: var(--native-toolbar-clearance, 76px);
 }
-body.has-native-chrome.is-android .nmm-focus-bottom-clearance {
+body.has-native-chrome.is-android .nmm-mobile-bottom-clearance {
   min-height: var(--native-toolbar-clearance, 0px);
 }
 .nmm-focus-nav {

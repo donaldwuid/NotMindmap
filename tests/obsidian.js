@@ -1439,6 +1439,32 @@
           "Tapping the lit ancestor did not return to the root");
         focusControl("Exit Focus").click();
         await until(() => view.focusLight.layer.hidden, "Phone-width focus did not exit");
+        const passage = await create("preview bottom clearance", "# Passage\n\n" + "Text.\n\n".repeat(70) + "Last line.\n");
+        const panel = view.reference.panel;
+        try {
+          host.classList.add("has-native-chrome");
+          view.contentEl.style.setProperty("--native-toolbar-clearance", "0px");
+          await view.reference.showReference(passage, "");
+          const body = panel.querySelector(".nmm-reference-body");
+          const lastLine = body.querySelector("p:last-child");
+          check(lastLine?.textContent === "Last line.", "The test preview did not render its last line");
+          const visibleBottom = view.viewportFrame(panel.getBoundingClientRect()).bottom;
+          const barTop = visibleBottom - 70;
+          const nativeClearance = win.innerHeight - barTop;
+          view.contentEl.style.setProperty("--native-toolbar-clearance", nativeClearance + "px");
+          await until(() => Math.abs(parseFloat(panel.style.getPropertyValue("--nmm-reference-bottom-inset")) -
+            (panel.getBoundingClientRect().bottom - barTop)) < 2, "Reference Preview did not follow the native bottom inset");
+          body.scrollTop = body.scrollHeight;
+          check(lastLine.getBoundingClientRect().bottom <= barTop - 1, "The preview's last line was hidden by the native bottom bar");
+          view.contentEl.style.setProperty("--native-toolbar-clearance", "0px");
+          await until(() => parseFloat(panel.style.getPropertyValue("--nmm-reference-bottom-inset")) <=
+            Math.max(0, panel.getBoundingClientRect().bottom - visibleBottom) + 2, "Reference Preview kept extra bottom padding after the bar cleared");
+        } finally {
+          view.closeReference();
+          host.classList.toggle("has-native-chrome", hadNativeChrome);
+          if (clearance) view.contentEl.style.setProperty("--native-toolbar-clearance", clearance);
+          else view.contentEl.style.removeProperty("--native-toolbar-clearance");
+        }
         view.showNodeInViewport(view.doc.resolve("branch"), false);
         title(view, "branch").click();
         const quickAdds = card(view, "branch").querySelectorAll(".nmm-selected-action:not([hidden])");
@@ -2757,7 +2783,7 @@
       check(tab.view.getViewType() === "markdown" && pane.hidden, "The reference pane stayed open after leaving the mind map");
     },
 
-    async "Navigate to the previewed node or open its source note"() {
+    async "Navigate from a reference preview to its node"() {
       const reference = await create("preview destination", "# Root\n\n## First\n\nA passage. ^proof\n\n## Second\n\nAnother passage.\n");
       await until(() => app.metadataCache.getFileCache(reference)?.blocks?.proof, "Reference destination was not indexed");
       const { view } = await open("preview navigation", "# Source\n");
@@ -2766,22 +2792,12 @@
       const original = new Set(workspace.getLeavesOfType("notmindmap"));
       try {
         await view.reference.showReference(reference, "#Missing");
-        let [locate, openNote] = actions();
-        check(actions().map(button => button.getAttribute("aria-label")).join(",") === "Go to node,Open note,Close preview" &&
-          actions().every(button => button.querySelector("svg")) && locate.disabled && !openNote.disabled,
+        const [locate] = actions();
+        check(actions().map(button => button.getAttribute("aria-label")).join(",") === "Go to node,Close preview" &&
+          actions().every(button => button.querySelector("svg")) && locate.disabled,
           "Preview actions were misordered or a missing reference was still navigable");
         panel.querySelector(".nmm-reference-toc button:last-child").click();
         check(!locate.disabled, "Choosing a valid heading did not enable Go to node");
-        const openLinkText = workspace.openLinkText;
-        try {
-          let opened;
-          workspace.openLinkText = (...args) => { opened = args; return Promise.resolve(); };
-          openNote.click();
-          check(opened?.[0] === reference.path + "#Second" && opened[2] === true,
-            "Open note did not use the selected heading in a new tab");
-        } finally {
-          workspace.openLinkText = openLinkText;
-        }
         locate.click();
         const destination = await until(() => workspace.getLeavesOfType("notmindmap")
           .find(leaf => leaf.view.file === reference && [...leaf.view.selected].some(node => node.text === "Second")),
