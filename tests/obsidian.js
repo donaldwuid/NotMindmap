@@ -2516,7 +2516,20 @@
       zoomIn();
       check(codeBlock.getBoundingClientRect().height > before, "The code preview did not zoom");
       await close();
-      await show("Full-screen mermaid diagram preview", ".mermaid svg");
+      const mermaidButton = await until(() =>
+        view.canvas.querySelector('[aria-label="Full-screen mermaid diagram preview"]'), "Missing Mermaid preview button");
+      const embedded = mermaidButton.closest(".nmm-card").querySelector(".mermaid");
+      check(embedded?.querySelector("svg") && !embedded.querySelector("button") &&
+        getComputedStyle(embedded.querySelector("svg")).touchAction === "auto", "Mermaid kept its own map controls or gesture restrictions");
+      const diagramSvg = await show("Full-screen mermaid diagram preview", ".mermaid svg");
+      const diagramViewport = diagramSvg.closest(".nmm-preview-viewport");
+      diagramViewport.style.maxWidth = "145px";
+      for (let i = 0; i < 3; i++) zoomIn();
+      check(getComputedStyle(diagramSvg).touchAction === "auto" &&
+        !diagramSvg.parentElement.querySelector("button") && diagramViewport.scrollWidth > diagramViewport.clientWidth,
+        "Mermaid did not expose its full width to the shared scrolling viewport");
+      diagramViewport.scrollLeft = diagramViewport.scrollWidth;
+      check(diagramViewport.scrollLeft > 0, "The Mermaid viewport could not scroll horizontally");
       await close();
 
       const table = await show("Full-screen table preview", ".nmm-table");

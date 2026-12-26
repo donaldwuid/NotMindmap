@@ -3071,9 +3071,29 @@ class MindMapView extends FileView {
       if (!parent.isConnected || error?.name === "AbortError") return;
       parent.setText(text);
       console.error("NotMindmap Markdown: " + (error?.stack || error?.message || String(error)));
+    }).then(() => {
+      if (parent.isConnected) this.useMermaidGraphics(parent);
     });
     this.bindMarkdownLinks(parent);
     return done;
+  }
+
+  useMermaidGraphics(parent) {
+    // Obsidian attaches its own zoom and touch handlers to the Mermaid wrapper.
+    // A fresh wrapper and graphic let the map or preview own those gestures.
+    for (const wrapper of parent.querySelectorAll(".mermaid")) {
+      const svg = wrapper.querySelector(":scope > svg");
+      if (!svg) continue;
+      const graphic = svg.cloneNode(true);
+      for (const property of ["touch-action", "cursor", "user-select", "outline", "max-width", "margin-right"]) {
+        graphic.style.removeProperty(property);
+      }
+      graphic.removeAttribute("tabindex");
+      const diagram = parent.ownerDocument.createElement("div");
+      diagram.className = "mermaid";
+      diagram.append(graphic);
+      wrapper.replaceWith(diagram);
+    }
   }
 
   bindMarkdownLinks(parent) {

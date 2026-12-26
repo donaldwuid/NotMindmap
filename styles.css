@@ -608,7 +608,9 @@ body.has-native-chrome.is-android .nmm-focus-bottom-clearance {
 .nmm-preview-content { width: max-content; max-width: none; margin-inline: auto; }
 .nmm-preview-viewport pre { margin: 0; max-height: none; overflow: visible; white-space: pre; }
 .nmm-preview-viewport pre code { white-space: inherit; }
-.nmm-preview-viewport .mermaid svg { display: block; max-width: none !important; }
+.nmm .mermaid > svg { display: block; max-width: 100%; height: auto; }
+.nmm-preview-viewport .mermaid { overflow: visible; }
+.nmm-preview-viewport .mermaid > svg { display: block; max-width: none; touch-action: auto; }
 .nmm-image-preview-viewport { height: min(64vh, 720px); }
 .nmm-image-preview-viewport img { display: block; width: 100%; max-width: none; user-select: none; }
 .nmm-preview-controls {
