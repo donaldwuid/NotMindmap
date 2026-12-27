@@ -23,7 +23,7 @@ function run(command, args, options = {}) {
 
 run(process.execPath, [path.join(root, "build.cjs")]);
 run(process.execPath, ["--check", path.join(root, "main.js")]);
-run(process.execPath, ["--test", path.join(root, "tests/markdown.test.cjs")], { stdio: "inherit" });
+run(process.execPath, ["--test", path.join(root, "tests/markdown.test.cjs"), path.join(root, "tests/i18n.test.cjs")], { stdio: "inherit" });
 
 if (values.vault || values["vault-path"] || values.install) {
   assert.ok(values.vault && values["vault-path"], "Supply both --vault and --vault-path.");

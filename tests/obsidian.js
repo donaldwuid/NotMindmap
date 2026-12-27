@@ -435,7 +435,11 @@
       title(view, "branch").click();
       check(!button.disabled, "The toolbar could not focus the selected branch");
       button.click();
-      (await menuItem("Focus Branch")).click();
+      const branch = await menuItem("Focus Branch");
+      const modes = [...branch.closest(".menu").querySelectorAll(".menu-item")]
+        .map(item => item.textContent.trim()).filter(label => label.startsWith("Focus "));
+      check(modes.join(",") === "Focus Reading,Focus Selection,Focus Branch", "Focus menu order was incorrect");
+      branch.click();
       check(button.getAttribute("aria-label") === "Exit Focus" && button.getAttribute("aria-pressed") === "true" &&
         card(view, "child") && !card(view, "other"), "The toolbar did not enter branch focus");
       button.click();
@@ -792,6 +796,38 @@
         "Exiting after reload changed the visible branch or rewrote the note");
     },
 
+    async "Save default zoom and reading speed without changing the open map"() {
+      const { view } = await open("map preferences", "# Root\n");
+      const settings = { ...plugin.settings };
+      const persisted = await plugin.loadData();
+      const settingsTab = app.setting.pluginTabs.find(tab => tab.id === "notmindmap");
+      try {
+        settingsTab.display();
+        const controls = [...settingsTab.containerEl.querySelectorAll(".setting-item")].map(row => row.querySelector("select"));
+        check(controls.length === 3 && controls[0].querySelector('option[value="80"]') &&
+          controls[1].querySelector('option[value="1.5"]'), "Settings did not put default zoom first and reading speed second");
+        const zoom = view.zoom;
+        for (const [control, value] of [[controls[0], "80"], [controls[1], "1.5"]]) {
+          control.value = value;
+          control.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        await plugin.settingsSave;
+        const saved = await plugin.loadData();
+        check(saved.defaultZoomPercent === 80 && saved.speechRate === 1.5 && view.zoom === zoom,
+          "Saving both preferences lost a value or changed the open map zoom");
+        view.zoomButton.click();
+        check(view.zoomButton.textContent === "80%" && Math.abs(view.zoom - .56) < 1e-8 &&
+          view.settings.speechRate === 1.5, "The open map did not use the saved preferences");
+        const { view: fresh } = await open("map preferences next note", "# New root\n");
+        check(fresh.zoomButton.textContent === "80%", "A new map ignored the configured default zoom");
+      } finally {
+        await plugin.settingsSave;
+        await plugin.saveData(persisted);
+        Object.assign(plugin.settings, settings);
+        settingsTab.display();
+      }
+    },
+
     async "Read only the active focus node through an offline voice"() {
       const source = "# Root **text** ^root\n\n- Next [label](https://example.com) ^next\n";
       const { view, read } = await open("local focus speech", source);
@@ -824,6 +860,7 @@
           "A fresh speaker tap should clear the long-press guard and start speech directly");
         check(spoken[0].voice === local && spoken[0].text === "Root text",
           "Speech did not prefer the enhanced offline voice or read Markdown formatting");
+        check(spoken[0].rate === 1.2, "Read aloud did not use 1.2x speed");
         check(view.focusSpeechStatus.textContent.includes("Starting"), "Speech did not show its startup status");
         spoken[0].onstart();
         check(view.focusSpeechStatus.textContent.includes(local.name), "Speech did not report the active voice");

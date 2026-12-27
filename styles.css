@@ -272,6 +272,7 @@
 .nmm-reference-actions svg { width: 16px; height: 16px; pointer-events: none; }
 .nmm-touch .nmm-reference-actions button { min-width: 44px; min-height: 44px; }
 .nmm-reference-label {
+  min-width: 0;
   color: var(--text-accent);
   font-size: var(--font-ui-small);
   font-weight: 600;
@@ -456,7 +457,7 @@ body.has-native-chrome.is-android .nmm-mobile-bottom-clearance {
   gap: 2px;
 }
 .nmm-focus-group + .nmm-focus-group { padding-inline-start: 4px; border-inline-start: 1px solid var(--nmm-border); }
-.nmm-focus-nav button[aria-label="Read aloud"][aria-pressed="true"] { color: var(--text-accent); }
+.nmm-focus-nav .nmm-focus-speech-button[aria-pressed="true"] { color: var(--text-accent); }
 .nmm-focus-order { color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .nmm-speech-status { max-width: min(280px, 70vw); text-align: center; }
 .nmm-focus-buttons svg { width: 16px; height: 16px; }
@@ -1044,7 +1045,12 @@ body.has-native-chrome.is-android .nmm-mobile-bottom-clearance {
 .nmm-touch .nmm-node-markers button { min-width: 28px; height: 28px; min-height: 28px; }
 
 .nmm-marker-menu-row { display: flex; align-items: center; gap: 12px; }
-.nmm-marker-menu-row .menu-item-title { flex: 0 0 68px; }
+.nmm-marker-menu-row .menu-item-title {
+  flex: 0 1 86px;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .nmm-marker-menu-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: 300px; }
 .nmm-marker-menu-choices button {
   display: inline-flex;

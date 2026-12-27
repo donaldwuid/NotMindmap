@@ -1,5 +1,7 @@
 "use strict";
 
+const { t } = require("./i18n");
+
 const MARKERS = [
   {
     "key": "rating",
@@ -201,14 +203,14 @@ function tableAt(lines, index, indent) {
 
 function readRelations(value, key) {
   if (value == null) return [];
-  if (!Array.isArray(value)) throw new Error(key + " must be a list property.");
+  if (!Array.isArray(value)) throw new Error(t("{key} must be a list property.", { key }));
   return value.map(item => {
     if (key === BOUNDARIES) {
       if (!item || typeof item.label !== "string" || /[\r\n]/.test(item.label) ||
           !Array.isArray(item.members) || !item.members.length ||
           item.members.some(id => typeof id !== "string" || !ID.test(id)) ||
           Object.keys(item).some(field => !["label", "members"].includes(field))) {
-        throw new Error("Invalid boundary. Use a one-line label and a list of block IDs.");
+        throw new Error(t("Invalid boundary. Use a one-line label and a list of block IDs."));
       }
       return { label: item.label, members: [...new Set(item.members)] };
     }
@@ -217,16 +219,16 @@ function readRelations(value, key) {
           typeof item.to !== "string" || !ID.test(item.to) ||
           typeof item.label !== "string" || !item.label.trim() || /[\r\n]/.test(item.label) ||
           Object.keys(item).some(field => !["from", "to", "label"].includes(field))) {
-        throw new Error("Invalid arrow. Use from, to, and a one-line label.");
+        throw new Error(t("Invalid arrow. Use from, to, and a one-line label."));
       }
       return { source: item.from, target: item.to, label: item.label };
     }
     const match = typeof item === "string" && /^(\[[a-zA-Z0-9-]+\]|[a-zA-Z0-9-]+(?:,\s*[a-zA-Z0-9-]+)*)\s*->\s*([a-zA-Z0-9-]+)$/.exec(item);
-    if (!match) throw new Error(key + " contains an invalid relation. Use source -> target.");
+    if (!match) throw new Error(t("{key} contains an invalid relation. Use source -> target.", { key }));
     const singleMember = match[1].startsWith("[");
     const ids = singleMember ? [match[1].slice(1, -1)] : match[1].split(/,\s*/);
     if (singleMember || ids.length > 1) {
-      if (key !== SUMMARIES) throw new Error(key + " accepts only one source per arrow.");
+      if (key !== SUMMARIES) throw new Error(t("{key} accepts only one source per arrow.", { key }));
       return { members: ids, target: match[2] };
     }
     return { source: match[1], target: match[2] };
@@ -258,11 +260,11 @@ class Document {
     this.metadata = {};
     try {
       if (/^\uFEFF?---\s*$/.test(this.lines[0]) && this.close < 0) {
-        throw new Error("The note is missing its closing frontmatter delimiter.");
+        throw new Error(t("The note is missing its closing frontmatter delimiter."));
       }
       if (this.close > 0) {
         this.metadata = parseYaml(this.lines.slice(1, this.close).join("\n")) || {};
-        if (typeof this.metadata !== "object" || Array.isArray(this.metadata)) throw new Error("Frontmatter must be a YAML mapping.");
+        if (typeof this.metadata !== "object" || Array.isArray(this.metadata)) throw new Error(t("Frontmatter must be a YAML mapping."));
       }
       this.arrows = readRelations(this.metadata[ARROWS], ARROWS);
       this.summaries = readRelations(this.metadata[SUMMARIES], SUMMARIES);
@@ -507,7 +509,7 @@ class Document {
       const rows = normalized.split("\n");
       const draft = new Document(normalized, this.parseYaml);
       if (draft.nodes.length !== 1 || !draft.nodes[0].calloutEnd || draft.nodes[0].calloutSourceEnd !== rows.length ||
-          draft.nodes[0].id) throw new Error("Enter one Callout, beginning with > [!type], and prefix each body line with >.");
+          draft.nodes[0].id) throw new Error(t("Enter one Callout, beginning with > [!type], and prefix each body line with >."));
       const base = node.marker ? " ".repeat(node.contentIndent) : node.indent;
       const [first, ...body] = rows;
       const last = node.calloutSourceEnd - 1;
@@ -520,7 +522,7 @@ class Document {
       const draft = new Document(normalized, this.parseYaml);
       if (draft.nodes.length !== 1 || !draft.nodes[0].codeEnd || !draft.nodes[0].codeClosed ||
           draft.nodes[0].codeSourceEnd !== normalized.split("\n").length || draft.nodes[0].id) {
-        throw new Error("Enter one fenced code block, including its opening and closing fences.");
+        throw new Error(t("Enter one fenced code block, including its opening and closing fences."));
       }
       const [first, ...body] = normalized.split("\n");
       const base = node.marker ? " ".repeat(node.contentIndent) : node.indent;
@@ -529,16 +531,16 @@ class Document {
       this.replace(this.offsets[node.line], this.offsets[last] + this.lines[last].length, rows.join(this.eol));
       return;
     }
-    if (node.tableEnd) throw new Error("Edit the table cells directly.");
+    if (node.tableEnd) throw new Error(t("Edit the table cells directly."));
     const [first, ...detail] = text.replace(/\r\n?/g, "\n").trimEnd().split("\n");
     if (!first.trim() || /(?:^|\s)\^[a-zA-Z0-9-]+\s*$/.test(first)) {
-      throw new Error("Enter a title on the first line. Block IDs are managed separately.");
+      throw new Error(t("Enter a title on the first line. Block IDs are managed separately."));
     }
     if (node.paragraphEnd) {
       const rows = [first, ...detail].map(line => line.trimStart());
       const draft = new Document(rows.join(this.eol), this.parseYaml);
       if (draft.nodes.length !== 1 || draft.nodes[0].paragraphEnd !== rows.length || draft.nodes[0].id) {
-        throw new Error("Enter a single Markdown paragraph.");
+        throw new Error(t("Enter a single Markdown paragraph."));
       }
       if (node.id) rows[rows.length - 1] += " ^" + node.id;
       const last = node.paragraphEnd - 1;
@@ -550,7 +552,7 @@ class Document {
     if (first !== node.text) this.replace(start, start + node.text.length, first);
     if (JSON.stringify(detail) === JSON.stringify(node.detail)) return;
     if (detail.some(line => !line.trim() || BLOCK_START.test(line.trimStart()))) {
-      throw new Error("Continuation lines support inline Markdown. Use Markdown view for paragraphs, lists, and code blocks.");
+      throw new Error(t("Continuation lines support inline Markdown. Use Markdown view for paragraphs, lists, and code blocks."));
     }
     const indent = node.heading ? "" : " ".repeat(node.contentIndent);
     const body = detail.map(line => indent + line.trimStart());
@@ -591,9 +593,9 @@ class Document {
   setMarker(node, category, symbol) {
     const group = MARKERS.find(entry => entry.key === category);
     if (!group || (symbol !== null && !group.options.some(([value]) => value === symbol))) {
-      throw new Error("Invalid node marker.");
+      throw new Error(t("Invalid node marker."));
     }
-    if (node.tableEnd || node.codeEnd || node.calloutEnd) throw new Error("Select a heading, paragraph, or list node.");
+    if (node.tableEnd || node.codeEnd || node.calloutEnd) throw new Error(t("Select a heading, paragraph, or list node."));
     const task = !node.heading && node.marker && /^\[[ xX]\][ \t]+/.exec(node.text)?.[0] || "";
     const text = node.text.slice(task.length);
     const normalize = value => value.replace(/[\uFE0E\uFE0F]/g, "");
@@ -621,7 +623,7 @@ class Document {
   }
 
   setTask(node, enabled) {
-    if (node.heading || !node.marker || node.codeEnd || node.calloutEnd) throw new Error("Tasks use Markdown list items.");
+    if (node.heading || !node.marker || node.codeEnd || node.calloutEnd) throw new Error(t("Tasks use Markdown list items."));
     const task = /^\[([ xX])\][ \t]+/.exec(node.text);
     const text = enabled ? "[ ] " + (task ? node.text.slice(task[0].length) : node.text) :
       task ? node.text.slice(task[0].length) : node.text;
@@ -630,7 +632,7 @@ class Document {
 
   toggleTask(node) {
     const task = /^\[([ xX])\][ \t]+/.exec(node.text);
-    if (node.heading || !node.marker || node.codeEnd || node.calloutEnd || !task) throw new Error("Select a task list item.");
+    if (node.heading || !node.marker || node.codeEnd || node.calloutEnd || !task) throw new Error(t("Select a task list item."));
     const offset = this.offsets[node.line] + node.indent.length + node.marker.length + node.space.length + 1;
     this.replace(offset, offset + 1, task[1] === " " ? "x" : " ");
   }
@@ -646,7 +648,7 @@ class Document {
   }
 
   addCallout(node, type = "note") {
-    if (!/^[a-zA-Z0-9-]+$/.test(type)) throw new Error("Invalid Callout type.");
+    if (!/^[a-zA-Z0-9-]+$/.test(type)) throw new Error(t("Invalid Callout type."));
     const leaf = node.paragraphEnd || node.tableEnd || node.codeEnd || node.calloutEnd;
     const line = leaf ? this.branchEnd(node) : this.childLine(node);
     const indent = leaf ? node.indent : node.heading ? "" : " ".repeat(node.contentIndent);
@@ -667,10 +669,10 @@ class Document {
 
   ensureId(node) {
     if (node.id) {
-      if (this.duplicates.has(node.id)) throw new Error("Duplicate block ID: " + node.id);
+      if (this.duplicates.has(node.id)) throw new Error(t("Duplicate block ID: {id}", { id: node.id }));
       return node.id;
     }
-    if (node.codeEnd && !node.codeClosed) throw new Error("Close the code fence before linking this block.");
+    if (node.codeEnd && !node.codeClosed) throw new Error(t("Close the code fence before linking this block."));
     node.id = this.newId();
     if (node.tableEnd || node.codeEnd || node.calloutEnd) {
       const end = node.tableEnd || node.codeEnd || node.calloutEnd;
@@ -681,7 +683,7 @@ class Document {
     }
     const line = node.paragraphEnd ? node.paragraphEnd - 1 : node.line;
     const index = this.offsets[line] + this.lines[line].trimEnd().length;
-    if (node.closing) throw new Error("Remove the closing heading markers in Markdown first.");
+    if (node.closing) throw new Error(t("Remove the closing heading markers in Markdown first."));
     this.replace(index, index, " ^" + node.id);
     return node.id;
   }
@@ -691,7 +693,7 @@ class Document {
     const lines = entries.length ? [key + ":", ...entries.map(({ source, members, target, label }) => {
       const ids = members || [source];
       if (!ids.length || !ids.every(id => typeof id === "string" && ID.test(id)) ||
-          (key !== BOUNDARIES && !ID.test(target))) throw new Error("Invalid block ID.");
+          (key !== BOUNDARIES && !ID.test(target))) throw new Error(t("Invalid block ID."));
       if (key === BOUNDARIES) return "  - {label: " + JSON.stringify(label) +
         ", members: " + JSON.stringify(ids) + "}";
       if (key === ARROWS && label) return "  - " + JSON.stringify({ from: source, to: target, label });
@@ -714,7 +716,7 @@ class Document {
       if (new RegExp("^" + key + "[ \\t]*:").test(this.lines[i])) positions.push(i);
     }
     if (positions.length > 1 || (!positions.length && Object.hasOwn(this.metadata, key))) {
-      throw new Error("Convert " + key + " to a plain list property in Markdown.");
+      throw new Error(t("Convert {key} to a plain list property in Markdown.", { key }));
     }
     if (!positions.length) {
       if (body) this.replace(this.offsets[this.close], this.offsets[this.close], body);
@@ -736,7 +738,7 @@ class Document {
     }
     const existing = this.parseYaml(this.lines.slice(first, last).join("\n"));
     if (JSON.stringify(existing?.[key]) !== JSON.stringify(this.metadata[key])) {
-      throw new Error("Convert " + key + " to a plain list property in Markdown.");
+      throw new Error(t("Convert {key} to a plain list property in Markdown.", { key }));
     }
     this.replace(this.offsets[first], this.offsets[last], body);
   }
@@ -755,10 +757,10 @@ class Document {
   }
 
   childLine(node) {
-    if (node.calloutEnd) throw new Error("A Callout is a content block. Add a sibling node.");
-    if (node.codeEnd) throw new Error("A code block cannot contain child nodes.");
-    if (node.tableEnd) throw new Error("A table cannot contain child nodes.");
-    if (node.paragraphEnd) throw new Error("A paragraph cannot contain child nodes. Add a sibling or use a list item for a branch.");
+    if (node.calloutEnd) throw new Error(t("A Callout is a content block. Add a sibling node."));
+    if (node.codeEnd) throw new Error(t("A code block cannot contain child nodes."));
+    if (node.tableEnd) throw new Error(t("A table cannot contain child nodes."));
+    if (node.paragraphEnd) throw new Error(t("A paragraph cannot contain child nodes. Add a sibling or use a list item for a branch."));
     const child = node.children[0];
     if (child) return child.line;
     if (node.heading) {
@@ -868,14 +870,14 @@ class Document {
   validateFormats(source, parents = new Map()) {
     const draft = new Document(source, this.parseYaml);
     const mapped = new Map();
-    if (draft.nodes.length !== this.nodes.length) throw new Error("This format would change nearby Markdown blocks.");
+    if (draft.nodes.length !== this.nodes.length) throw new Error(t("This format would change nearby Markdown blocks."));
     for (const [index, original] of this.nodes.entries()) {
       const current = draft.nodes[index];
       mapped.set(original, current);
       const parent = parents.has(original) ? parents.get(original) : original.parent;
       if (current.id !== original.id || draft.editorText(current) !== this.editorText(original) ||
           current.parent !== mapped.get(parent)) {
-        throw new Error("This format cannot preserve the Markdown hierarchy here.");
+        throw new Error(t("This format cannot preserve the Markdown hierarchy here."));
       }
     }
     return draft;
@@ -884,10 +886,10 @@ class Document {
   convertFormat(node, format) {
     if (!node || node.children.length || node.tables.length || node.tableEnd || node.codeEnd || node.calloutEnd ||
         /^\[[ xX]\][ \t]+/.test(node.text) || this.hasUnrepresentedContent(node)) {
-      throw new Error("Change the format of an ordinary leaf text node.");
+      throw new Error(t("Change the format of an ordinary leaf text node."));
     }
     if (format === this.nodeFormat(node)) return node.line;
-    if (!["paragraph", "list"].includes(format) && !/^h[1-6]$/.test(format)) throw new Error("Unknown node format.");
+    if (!["paragraph", "list"].includes(format) && !/^h[1-6]$/.test(format)) throw new Error(t("Unknown node format."));
     const rows = this.editorText(node).split("\n");
     const indent = node.indent;
     const marker = format === "list" ? "- " : format.startsWith("h") ? "#".repeat(Number(format.slice(1))) + " " : "";
@@ -902,7 +904,7 @@ class Document {
       this.source.slice(this.offsets[last]);
     const draft = this.validateFormats(source);
     const current = draft.nodes[this.nodes.indexOf(node)];
-    if (draft.nodeFormat(current) !== format) throw new Error("This format cannot be represented here.");
+    if (draft.nodeFormat(current) !== format) throw new Error(t("This format cannot be represented here."));
     this.replaceWith(source);
     return current.line;
   }
@@ -911,7 +913,7 @@ class Document {
     const parent = child?.parent;
     if (!parent?.marker || parent.children.length !== 1 || parent.children[0] !== child || child.children.length ||
         parent.tables.length || child.tables.length || child.heading || child.tableEnd || child.codeEnd || child.calloutEnd ||
-        this.hasUnrepresentedContent(parent)) throw new Error("Restore while the converted parent still has only this text child.");
+        this.hasUnrepresentedContent(parent)) throw new Error(t("Restore while the converted parent still has only this text child."));
     const prose = node => this.editorText(node).split("\n").map((row, index, rows) => parent.indent + row +
       (node.id && index === rows.length - 1 ? " ^" + node.id : "")).join(this.eol);
     const end = this.branchEnd(parent);
@@ -921,15 +923,15 @@ class Document {
     const draft = this.validateFormats(source, new Map([[child, parent.parent]]));
     const restored = draft.nodes[this.nodes.indexOf(parent)];
     const current = draft.nodes[this.nodes.indexOf(child)];
-    if (!restored.paragraphEnd || !current.paragraphEnd) throw new Error("The restored blocks must be paragraphs.");
+    if (!restored.paragraphEnd || !current.paragraphEnd) throw new Error(t("The restored blocks must be paragraphs."));
     this.replaceWith(source);
     return current.line;
   }
 
   addSummary(node, text) {
-    if (node.paragraphEnd) throw new Error("Add a child before summarizing a paragraph.");
+    if (node.paragraphEnd) throw new Error(t("Add a child before summarizing a paragraph."));
     const source = this.ensureId(node);
-    if (this.summaries.some(entry => entry.source === source)) throw new Error("This branch already has a summary.");
+    if (this.summaries.some(entry => entry.source === source)) throw new Error(t("This branch already has a summary."));
     // Keep the summary readable as an ordinary first child in Markdown.
     const target = this.newId();
     this.addChild(node, text, target);
@@ -939,13 +941,13 @@ class Document {
 
   addSelectionSummary(nodes, text) {
     const ordered = [...new Set(nodes)].sort((a, b) => a.line - b.line);
-    if (!ordered.length) throw new Error("Select nodes first.");
+    if (!ordered.length) throw new Error(t("Select nodes first."));
     if (ordered.length === 1) return this.addSummary(ordered[0], text);
     const host = commonAncestor(ordered) || ordered.find(node => !node.paragraphEnd && !node.tableEnd);
-    if (!host) throw new Error("Select a heading or list item to hold the summary.");
+    if (!host) throw new Error(t("Select a heading or list item to hold the summary."));
     const members = ordered.map(node => this.ensureId(node));
     if (this.summaries.some(entry => JSON.stringify(entry.members) === JSON.stringify(members))) {
-      throw new Error("These nodes already have a summary.");
+      throw new Error(t("These nodes already have a summary."));
     }
     const target = this.newId();
     this.addChild(host, text, target);
@@ -969,7 +971,7 @@ class Document {
   }
 
   addTable(node) {
-    if (node.paragraphEnd || node.tableEnd || node.codeEnd || node.calloutEnd) throw new Error("Insert a table under a heading or in a list item.");
+    if (node.paragraphEnd || node.tableEnd || node.codeEnd || node.calloutEnd) throw new Error(t("Insert a table under a heading or in a list item."));
     const indent = node.heading ? "" : " ".repeat(node.contentIndent);
     const line = node.heading
       ? node.children.find(child => child.heading)?.line ?? Math.min(this.headingEnd(node),
@@ -1009,14 +1011,14 @@ class Document {
 
   resizeImage(node, index, width) {
     const embed = this.imageEmbeds(node)[index];
-    if (!embed) throw new Error("The image has changed. Try again.");
+    if (!embed) throw new Error(t("The image has changed. Try again."));
     const label = embed.label.replace(/\|\d+(?:x\d+)?$/, "");
     this.replace(embed.offset, embed.offset + embed.label.length, label + "|" + width);
   }
 
   replaceImage(node, index, replacement = "") {
     const embed = this.imageEmbeds(node)[index];
-    if (!embed) throw new Error("The image has changed. Try again.");
+    if (!embed) throw new Error(t("The image has changed. Try again."));
     const end = embed.start + embed.text.length;
     if (replacement) {
       const size = /\|\d+(?:x\d+)?$/.exec(embed.label)?.[0] ?? "";
@@ -1180,7 +1182,7 @@ class Document {
       while (selected.has(parent)) parent = parent.parent;
       mapped.set(original, node);
       return node.text !== original.text || node.id !== original.id || node.parent !== mapped.get(parent);
-    })) throw new Error("Cut would change the remaining Markdown structure. Use Markdown view to cut this node.");
+    })) throw new Error(t("Cut would change the remaining Markdown structure. Use Markdown view to cut this node."));
     return draft.nodes.findLast(node => node.line < nodes[0].line)?.line ?? draft.nodes[0]?.line;
   }
 
@@ -1256,7 +1258,7 @@ class Document {
       const node = inserted.get(first + entry.row);
       return !node || node.text !== entry.text || node.parent !==
         (entry.parent ? inserted.get(first + entry.parent.row) : parent);
-    })) throw new Error("The pasted branches could not be represented under this node.");
+    })) throw new Error(t("The pasted branches could not be represented under this node."));
     const arrows = clipboard.arrows.map(({ source, target, label }) => ({ source: ids.get(source), target: ids.get(target), label }));
     const summaries = clipboard.summaries.map(entry => entry.members ?
       { members: entry.members.map(id => ids.get(id)), target: ids.get(entry.target) } :
@@ -1281,7 +1283,7 @@ class Document {
         if (next === this.lines.length || width(/^[ \t]*/.exec(this.lines[next])[0]) < node.contentIndent) break;
       } else if (width(/^[ \t]*/.exec(this.lines[end])[0]) < node.contentIndent) {
         if (!BLOCK_START.test(this.lines[end].trimStart()) && !tableAt(this.lines, end, /^[ \t]*/.exec(this.lines[end])[0]) &&
-            this.lines[end - 1].trim()) throw new Error("Indent the continuation lines in Markdown before moving this list item.");
+            this.lines[end - 1].trim()) throw new Error(t("Indent the continuation lines in Markdown before moving this list item."));
         break;
       }
       end++;
@@ -1291,7 +1293,7 @@ class Document {
 
   moveSelection(roots, target, placement) {
     if (roots.length === 1) return [this.move(roots[0], target, placement)];
-    if (this.edits.length) throw new Error("Move branches in a fresh Markdown draft.");
+    if (this.edits.length) throw new Error(t("Move branches in a fresh Markdown draft."));
     const order = placement === "before" ? roots : [...roots].reverse();
     let draft = new Document(this.source, this.parseYaml);
     const byLine = new Map(draft.nodes.map(node => [node.line, node]));
@@ -1327,7 +1329,7 @@ class Document {
     if (first < 0 || moved.some((node, index) => siblings[first + index] !== node) ||
         (placement === "before" && siblings[first + moved.length] !== currentTarget) ||
         (placement === "after" && siblings[first - 1] !== currentTarget)) {
-      throw new Error("This drop cannot keep the selected branches together in Markdown.");
+      throw new Error(t("This drop cannot keep the selected branches together in Markdown."));
     }
     this.replaceWith(draft.source);
     return moved.map(node => node.line);
@@ -1335,7 +1337,7 @@ class Document {
 
   move(node, target, placement = "child") {
     for (let parent = target; parent; parent = parent.parent) {
-      if (parent === node) throw new Error("A node cannot be moved into its own branch.");
+      if (parent === node) throw new Error(t("A node cannot be moved into its own branch."));
     }
     const siblings = parent => parent?.children || this.roots;
     const from = siblings(node.parent);
@@ -1373,7 +1375,7 @@ class Document {
           (prior !== node || item.line === line) && matches(item.children, children);
       });
       const roots = to === this.roots ? expected : from === this.roots ? from.filter(item => item !== node) : this.roots;
-      if (!matches(draft.roots, roots)) throw new Error("This drop would change the Markdown outline unexpectedly.");
+      if (!matches(draft.roots, roots)) throw new Error(t("This drop would change the Markdown outline unexpectedly."));
       return line;
     } catch (error) {
       this.edits.length = edits;
@@ -1385,12 +1387,12 @@ class Document {
     const endOfHeading = item => Math.min(this.headingEnd(item),
       this.lines.at(-1) === "" ? this.lines.length - 1 : this.lines.length);
     if (node.heading) {
-      if (!target.heading) throw new Error("Move heading branches next to other headings.");
+      if (!target.heading) throw new Error(t("Move heading branches next to other headings."));
       const end = endOfHeading(node);
       const widthChange = target.level - node.level + (placement === "child" ? 1 : 0);
       const headings = new Map(this.nodes.filter(item => item.heading && item.line >= node.line && item.line < end)
         .map(item => [item.line, item]));
-      if ([...headings.values()].some(item => item.level + widthChange > 6)) throw new Error("This move would exceed six heading levels.");
+      if ([...headings.values()].some(item => item.level + widthChange > 6)) throw new Error(t("This move would exceed six heading levels."));
       const destination = placement === "before" ? target.line : placement === "after" ? endOfHeading(target) :
         target.children.find(item => item.heading)?.line ?? endOfHeading(target);
       const rows = this.lines.slice(node.line, end).map((text, index) => {
@@ -1431,7 +1433,7 @@ class Document {
   }
 
   relocate(start, end, line, rows, separate) {
-    if (line > start && line < end) throw new Error("The destination overlaps the original branch.");
+    if (line > start && line < end) throw new Error(t("The destination overlaps the original branch."));
     if (line === start || line === end) {
       const hasEnding = this.offsets[end] > this.offsets[end - 1] + this.lines[end - 1].length;
       this.replace(this.offsets[start], this.offsets[end], rows.join(this.eol) + (hasEnding ? this.eol : ""));
