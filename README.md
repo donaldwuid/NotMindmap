@@ -8,8 +8,6 @@ Your Markdown note is the mind map. Edit it on desktop and mobile with tables, s
 
 ![One Markdown file and its mind map view, connected by the Mindmap Mode command](assets/demo.png)
 
-NotMindmap supports English, Simplified and Traditional Chinese, Japanese, Korean, and Spanish. It follows Obsidian by default. Choose a different language in NotMindmap’s settings and reload the plugin to apply it. The same settings page lets you set the default zoom and the Focus Reading playback speed.
-
 ## Usage
 
 Open a Markdown note and choose **Mindmap Mode (by NotMindmap)** from the note menu. Use **← Markdown** to switch back. Use **?** to open the cheat sheet.
