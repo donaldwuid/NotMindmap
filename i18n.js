@@ -3,9 +3,11 @@
 // Columns follow LOCALES. English keys are also the fallback messages.
 const LOCALES = ["zh", "zh-TW", "ja", "ko", "es"];
 const messages = {
+  "Full-screen embedded content": ["全屏预览嵌入内容", "全螢幕預覽嵌入內容", "埋め込みコンテンツを全画面で表示", "삽입 콘텐츠 전체 화면 미리보기", "Ver contenido incrustado a pantalla completa"],
+  "Embedded content": ["嵌入内容", "嵌入內容", "埋め込みコンテンツ", "삽입 콘텐츠", "Contenido incrustado"],
+  "Fit embedded content": ["适应嵌入内容", "符合嵌入內容大小", "埋め込みコンテンツの全体を表示", "삽입 콘텐츠 맞춤", "Ajustar contenido incrustado"],
   "Interface language": ["界面语言", "介面語言", "表示言語", "인터페이스 언어", "Idioma de la interfaz"],
   "Follow Obsidian": ["跟随 Obsidian", "跟隨 Obsidian", "Obsidian に合わせる", "Obsidian 설정 따르기", "Seguir el idioma de Obsidian"],
-  "Reload NotMindmap or restart Obsidian to apply.": ["重载 NotMindmap 或重启 Obsidian 后生效。", "重新載入 NotMindmap 或重新啟動 Obsidian 後生效。", "反映するには NotMindmap を再読み込みするか、Obsidian を再起動してください。", "적용하려면 NotMindmap을 다시 로드하거나 Obsidian을 재시작하세요.", "Recarga NotMindmap o reinicia Obsidian para aplicar el cambio."],
   "Default zoom": ["默认缩放", "預設縮放", "既定のズーム", "기본 확대/축소", "Zoom predeterminado"],
   "Used when opening a new map or resetting zoom.": ["新打开脑图或重置缩放时使用。", "開啟新心智圖或重設縮放時使用。", "新しいマップを開くときや、ズームをリセットするときに使います。", "새 지도를 열거나 확대/축소를 초기화할 때 적용됩니다.", "Se usa al abrir un mapa nuevo o restablecer el zoom."],
   "Reading speed": ["朗读语速", "朗讀語速", "読み上げ速度", "읽어주기 속도", "Velocidad de lectura"],
@@ -367,4 +369,27 @@ function t(key, values) {
   return values ? message.replace(/\{(\w+)\}/g, (token, name) => Object.hasOwn(values, name) ? String(values[name]) : token) : message;
 }
 
-module.exports = { LOCALES, messages, setLanguage, t };
+const bindings = new WeakMap();
+
+function localize(element, fields) {
+  bindings.set(element, { ...bindings.get(element), ...fields });
+  element.setAttribute("data-nmm-localized", "");
+  applyBindings(element);
+  return element;
+}
+
+function applyBindings(element) {
+  for (const [field, value] of Object.entries(bindings.get(element))) {
+    const text = typeof value === "function" ? value() : t(value);
+    if (field === "text") element.setText(text);
+    else element.setAttribute(field, text);
+  }
+}
+
+function refreshLanguage(root) {
+  for (const element of root.querySelectorAll("[data-nmm-localized]")) {
+    if (bindings.has(element)) applyBindings(element);
+  }
+}
+
+module.exports = { LOCALES, messages, setLanguage, t, localize, refreshLanguage };

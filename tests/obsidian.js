@@ -796,6 +796,52 @@
         "Exiting after reload changed the visible branch or rewrote the note");
     },
 
+    async "Change interface language without reopening the map or losing draft text"() {
+      const { view, file } = await open("live locale", "# Root ^root\n\n- Child ^child\n");
+      const savedLanguage = plugin.settings.language;
+      const persisted = await plugin.loadData();
+      const command = () => app.commands.commands["notmindmap:open-mind-map"]?.name;
+      const englishCommand = command();
+      const settingsTab = app.setting.pluginTabs.find(tab => tab.id === "notmindmap");
+      try {
+        await view.reference.showReference(file, "");
+        const reference = view.reference.panel.querySelector(".nmm-reference-label");
+        settingsTab.display();
+        const language = settingsTab.containerEl.querySelector(".setting-item:last-child select");
+        language.value = "es";
+        language.dispatchEvent(new Event("change", { bubbles: true }));
+        await until(() => settingsTab.containerEl.textContent.includes("Idioma de la interfaz"),
+          "The language picker needed a reload");
+        check(tab.view === view && reference.isConnected && reference.textContent === "Vista previa de referencia" &&
+          view.focusButton.getAttribute("aria-label") === "Enfoque" && command() !== englishCommand,
+          "Visible map, reference or command did not switch language");
+        view.closeReference();
+        view.setZoom(.84);
+        view.recenter();
+        view.showNodeInViewport(view.doc.resolve("child"), false);
+        const zoom = view.zoom;
+        key(title(view, "child"), "F2");
+        const input = title(view, "child").querySelector("textarea");
+        try {
+          input.value = "Keep this draft";
+          await until(() => !view.cameraPan, "The editor camera did not settle");
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const pan = { ...view.pan };
+          await plugin.updateSetting("language", "en");
+          check(tab.view === view && input.isConnected && input.value === "Keep this draft" && view.zoom === zoom &&
+            Math.abs(view.pan.x - pan.x) < 1 && Math.abs(view.pan.y - pan.y) < 1 &&
+            input.getAttribute("aria-label") === "Node text" && view.focusButton.getAttribute("aria-label") === "Focus",
+            "Switching language replaced the map or lost its draft or camera");
+        } finally {
+          if (input.isConnected) key(input, "Escape");
+        }
+      } finally {
+        await plugin.updateSetting("language", savedLanguage);
+        await plugin.saveData(persisted);
+        settingsTab.display();
+      }
+    },
+
     async "Save default zoom and reading speed without changing the open map"() {
       const { view } = await open("map preferences", "# Root\n");
       const settings = { ...plugin.settings };
@@ -816,7 +862,7 @@
         check(saved.defaultZoomPercent === 80 && saved.speechRate === 1.5 && view.zoom === zoom,
           "Saving both preferences lost a value or changed the open map zoom");
         view.zoomButton.click();
-        check(view.zoomButton.textContent === "80%" && Math.abs(view.zoom - .56) < 1e-8 &&
+        check(view.zoomButton.textContent === "80%" && Math.abs(view.zoom - .392) < 1e-8 &&
           view.settings.speechRate === 1.5, "The open map did not use the saved preferences");
         const { view: fresh } = await open("map preferences next note", "# New root\n");
         check(fresh.zoomButton.textContent === "80%", "A new map ignored the configured default zoom");
@@ -2538,6 +2584,37 @@
       grid.style.height = limit * 1.3 + "px";
       await until(() => Math.abs(scroll.clientHeight - limit) < 2 && scroll.scrollHeight > scroll.clientHeight,
         "A substantially taller table did not return to the scrolling height limit");
+    },
+
+    async "Preview a late-rendered diagram with independent inline zoom"() {
+      const source = "# Root ^root\n\n- Diagram ^diagram\n";
+      const { view, read } = await open("late embedded diagram", source);
+      const rendered = card(view, "diagram").querySelector(".nmm-node-text");
+      await until(() => !view.focusTextReady.has(rendered), "The node did not finish rendering");
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 320 180");
+      svg.setAttribute("width", "320");
+      svg.setAttribute("height", "180");
+      rendered.append(svg);
+      const frame = await until(() => svg.closest(".nmm-embed-frame"), "The rendered diagram did not get its controls");
+      const controls = frame.querySelector(".nmm-image-actions");
+      check(!controls.getClientRects().length, "An unselected embed showed inline controls");
+      svg.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      check(controls.getClientRects().length > 0, "Clicking the embed did not reveal its controls");
+      const width = svg.getBoundingClientRect().width;
+      const mapZoom = view.zoom;
+      controls.querySelector('[aria-label="Zoom in"]').click();
+      check(svg.getBoundingClientRect().width > width && view.zoom === mapZoom, "Inline zoom affected the map or failed to scale the diagram");
+      controls.querySelector('[aria-label="Zoom out"]').click();
+      check(Math.abs(svg.getBoundingClientRect().width - width) < 1, "Zooming back changed the natural display size");
+      controls.querySelector(".nmm-preview-button").click();
+      try {
+        check(view.contentPreview?.contentEl.querySelector(".nmm-preview-content > svg") &&
+          frame.contains(svg), "Full-screen preview moved or failed to copy the rendered graphic");
+      } finally {
+        view.contentPreview?.close();
+      }
+      check(await read() === source, "Previewing the embed changed Markdown");
     },
 
     async "Open and zoom full-screen block previews without changing the map"() {

@@ -27,7 +27,7 @@ The UI suite also checks touch pan, pinch, canceled gestures, node movement, and
 
 ## Maintaining regression coverage
 
-The interaction suite runs once with NotMindmap in English. Set the plugin language to English and reload before running it if the host is in another language. The source suite checks translation coverage and interpolation for every locale. For localization changes, also check the actual toolbar, menus, and preview layout at phone width.
+The interaction suite runs once with NotMindmap in English. Set the plugin language to English before running it if the host is in another language. The source suite checks translation coverage and interpolation for every locale. For localization changes, also check the actual toolbar, menus, and preview layout at phone width.
 
 Add or update a case with each behavior change. Parsing, serialization, metadata compatibility, and Markdown round trips belong in `tests/markdown.test.cjs`. Map interactions belong in `tests/obsidian.js`, using normal keyboard, pointer, menu, and toolbar entry points. Check saved Markdown when an operation writes the note. Keep nearby rich Markdown elements in fixtures to catch structural regressions.
 
